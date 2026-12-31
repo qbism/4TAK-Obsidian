@@ -1,8 +1,17 @@
 # Project handoff — Quake 2 / 4TAK
 
-Updated 2026-12-30 (session wrap-up) · `C:\Users\PC\Documents\4TAK Obsidian` · Windows, PowerShell
+Updated 2026-12-30 (vertical-layout follow-up) · `C:\Users\PC\Documents\4TAK Obsidian` · Windows, PowerShell
 
 **Preserve existing uncommitted and untracked work.** Do not clean or revert the workspace. Keep generator changes 4TAK-specific. See `4TAK.md` and `tools/4TAKbrush/README.md` for current paths and checks.
+
+## 2026-12-30 — vertical-layout follow-up
+
+**Latest state:** the Stage 1 vertical-occupancy checks remain in place. The next increment in `scripts/mezzanine.lua` adds 192/256/320-unit upper-floor pitches (only when measured headroom permits), broader 4×3/3×4/4×4 and 2×5/5×2 platform candidates, and sparse perimeter pilotis under broad platforms with pitches of 256 units or more. `tools/wfc-grid-study.js` compares 64-unit composition quanta and candidate horizontal cell sizes; the provisional WFC base is 128×128×192, with 256/384-unit macro modules and 2/3-layer tall spaces. The existing fitted mezzanine slab, railings, procedural stairs and specialized nav remain the implementation path; there are already many generic bridge/stair/pillar assets in the prefab library, so this pass did not add duplicate prefab maps.
+
+- **Verification:** synchronized current `seed.lua`, `room.lua` and `mezzanine.lua` into the scratch runner `%TEMP%\opencode\vertical-stage1-smoke`. Four compile-mode seeds completed 4/4 with zero check errors; one used one reroll. The `VerticalStageOne` BSP compile has a 320-unit floor pitch, six perimeter supports, 12 validated occupancy spans across six seeds, and 48/48 upper nav nodes reachable. `tools/check_4TAK_map.ps1` found 1 SP / 4 co-op starts and the expected key items. A static review bundle was generated. These are generator/BSP checks, not an in-game playtest.
+- **Grid study:** `node tools/wfc-grid-study.js` confirms all target map dimensions, the 128 legacy seed, the 192 floor pitch and the 192 shared-route width are 64-unit aligned. On a 4096 map, 128 cells tile 32×32 without padding; 192 cells need 22×22 plus 64 units of edge padding and only align with legacy boundaries every 384 units. 256 cells tile 16×16 and match 2×2 legacy seeds. The recommendation is provisional until an actual WFC prototype measures solve rate and output quality.
+- **Exploratory caveat:** the separate no-compile `Scapewheel` probe ended with a rotor-sweep obstruction check and two rerolls; its log also shows an early failed candidate before retry. Do not count it as a pass. Existing scratch artifacts were left untouched.
+- **Limits / next:** this still stacks an upper plate inside a legacy room; it does not create independent whole-room storeys or replace single-valued `S.area`. The vertical topology, cross-room elevated bridge graph, and floor-specific entity-placement model remain the next architectural stages. See `docs/4TAK-vertical-design.md`. Validate with additional compiled seeds, inspect upper plates/support placement, then do an in-engine two-client stair/bridge traversal before calling this gameplay-complete.
 
 ## 2026-12-30 — deterministic review, geometry, lighting and build diagnostics
 

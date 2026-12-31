@@ -1,8 +1,15 @@
 # Project handoff — Quake 2 / 4TAK
 
-Updated 2026-12-30 (vertical-layout follow-up) · `C:\Users\PC\Documents\4TAK Obsidian` · Windows, PowerShell
+Updated 2026-12-31 (wall-corner geometry follow-up) · `C:\Users\PC\Documents\4TAK Obsidian` · Windows, PowerShell
 
 **Preserve existing uncommitted and untracked work.** Do not clean or revert the workspace. Keep generator changes 4TAK-specific. See `4TAK.md` and `tools/4TAKbrush/README.md` for current paths and checks.
+
+## 2026-12-31 — wall-corner geometry follow-up
+
+**Latest state:** 4TAK wall backing runs now receive complementary 45° miter cuts at connected endpoints, including joins whose wall spans were collected in separate areas. Short relief shoulders avoid leaving an uncut square end at a miter. The corner filler still checks occupied area sectors before emitting a bevel. Removed the obsolete plain-opening floor-seam strips (curbs) and the exposed whole-chunk seed cap/wall pass that could create mezzanine-like geometry outside the map. Retained the separate void-area seals and 8-unit exterior wall-backing overlap; removing that overlap reintroduced leaks.
+
+- **Verification:** compile-mode sweep passed 5/5 with zero check errors or leaks: `Dandruff Foxhole rEmS`, Deanship, Freight, Terminal and Foundry. `git diff --check` passed. This is compiler/leak validation, not visual confirmation of the reported corner.
+- **Next:** restart Obsidian and generate a fresh `Dandruff Foxhole rEmS` map to load the Lua changes, then visually confirm the corner. No `obsidian.exe` rebuild is required. If the notch remains, capture the new corner with its map location; it may be prefab geometry outside the generated wall-run path.
 
 ## 2026-12-30 — vertical-layout follow-up
 

@@ -106,14 +106,10 @@ single-area representation; this is a guardrail, not the completed 3D index.
   geometry alignment for slab thickness, stair details and centered openings.
   The quantum is a composition/alignment rule, not a requirement that every
   brush vertex sit on a 64-unit grid.
-- For the first WFC prototype, use **128×128×192 as the logical cell**:
-  preserve the existing XY planner/prefab granularity and use one 192-unit
-  storey pitch vertically. A 192-unit passage spans two horizontal cells where
-  necessary; larger 256/384-unit modules compose naturally from the same
-  lattice. Double/triple-height modules occupy two/three vertical layers.
-- Keep the current 128-unit planning grid and 16-unit alignment discipline
-  during the migration; do not resize legacy seeds before the WFC prototype
-  demonstrates a benefit.
+- Preserve the current 128-unit XY planning grid and 16-unit internal
+  alignment while introducing vertical occupancy. Larger 256/384-unit
+  footprints can compose from existing planner cells; changing legacy seed
+  dimensions requires separate map-quality validation.
 - Use **192 units floor-to-floor as the starting pitch**: it accommodates the
   current 48-unit slab with roughly 144 units clear below it. Lower pitches
   require a separate headroom/slab study rather than silently shrinking
@@ -129,34 +125,6 @@ single-area representation; this is a guardrail, not the completed 3D index.
 
 These are generator starting constraints, not proof of runtime fit. BSP
 compilation and in-engine two-player traversal remain required.
-
-## 64-unit quantum / seed-size study
-
-Run `node tools/wfc-grid-study.js` to reproduce the alignment and tiling
-comparison against the current 128-unit seeds, 192-unit floor pitch, 192-unit
-shared-route target, and 4TAK map sizes. For a standard 4096-unit map, the
-candidate grids are:
-
-| Horizontal cell | Cells/side | Padding/edge | Legacy 128-grid alignment | 192-wide route occupancy |
-|---:|---:|---:|---|---:|
-| 64 | 64 | 0 | Exact; four cells per old seed | 3 cells |
-| 128 | 32 | 0 | Exact; current planner resolution | 1.5 cells |
-| 192 | 22 | 64 | Mixed; common boundary every 384 | 1 cell, no side margin |
-| 256 | 16 | 0 | Exact; 2×2 old seeds | 0.75 cell |
-| 384 | 11 | 64 | Exact; 3×3 old seeds | 0.5 cell |
-
-The study favors **128×128×192 as the base logical cell**, not because 192
-horizontal cells are impossible, but because 128 preserves the existing planner
-and prefab grid while allowing the required passage to be composed across
-cells. 192×192 is still a valid larger module size; for most map sizes it needs
-edge padding and it leaves no horizontal room for wall/railing margin if the
-whole cell is the clear route. 256×256 is a useful macro-module footprint but
-too coarse as the only base cell. All tested dimensions and map sizes are
-multiples of 64; internal brush details still need the existing 16-unit grid.
-
-This is a deterministic spatial-alignment test, **not yet a WFC solve-time or
-success-rate benchmark**. Finalize only after a prototype compares tile-state
-count, backtracking rate, connected routes, and generated-map quality.
 
 ## Latest verification
 

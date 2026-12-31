@@ -11,8 +11,6 @@ The texture category backlog and generic theme proposal are in
 [games/4TAK/textures/TODO.md](games/4TAK/textures/TODO.md).
 The vertical-layout stages and geometry contract are in
 [docs/4TAK-vertical-design.md](docs/4TAK-vertical-design.md).
-The WFC lattice alignment study is reproducible with
-[`tools/wfc-grid-study.js`](tools/wfc-grid-study.js).
 Prefab-clearance curation and follow-up checks are tracked in
 [`docs/4TAK-prefab-curation.md`](docs/4TAK-prefab-curation.md).
 

@@ -216,9 +216,14 @@ Working end to end:
   themed wall variants.
 - Automated width validation for passable fabs (64 unit minimum).
 - Automatic progression checks run on every 4TAK build. See `4TAK CHECK:`
-  in the log or `<output>.status.txt` beside the PAK (`check_errors`,
-  `check_warnings`, then one `check=` line per finding or summary). Check
-  `phase=done` before using the output: a failed validation leaves any
+  in the log or `<output>.status.txt` beside the PAK (`seed`, `check_errors`,
+  `check_warnings`, then one `check=` line per finding or summary).
+  `<output>.status.txt` also summarizes warnings emitted during generation:
+  `generation_warnings` is the total and each `generation_warning=<type>: <n>`
+  line counts one category (for example `low_ammo`, `low_health`,
+  `layout_metrics`, `nav_exit_unreachable`, `unplaced_boss`). Validation
+  warnings remain separate under `check_warnings`/`check=WARNING`.
+  Check `phase=done` before using the output: a failed validation leaves any
   previous PAK in place and keeps the new build directory for diagnosis.
   No PowerShell or Node installation is needed for these checks.
 - Before packaging, `source/tak4_checks.h` checks exported starts, pickups,
@@ -438,14 +443,12 @@ share one map. It also provides built-in coop monster health scaling and
 - Keyed doors are wired at the fab level; full quest-lock assignment and
   return paths still need verification.
 - Trains, rotating/complex doors, crushers and boss arenas are TODO.
-- Vertical occupancy: the mezzanine (`scripts/mezzanine.lua`) stacks a real
-  second floor inside a room. Registered vertical spans are now sorted,
-  overlap-checked and summarized after construction; the mezzanine also has
-  specialized navigation. Upper-floor candidates now support 192/256/320-unit
-  pitches, larger floor plates and sparse supports under taller platforms.
-  The main seed map remains single-valued in XY (`S.area`), so independently
-  stacked rooms and a general floor/connector graph remain future work (see
-  `docs/4TAK-vertical-design.md`).
+- Vertical layout: `scripts/storeys_4TAK.lua` can grow one or two connected
+  rooms on a second storey with 128×128×192 cells. The planner shares the
+  mezzanine enable switch, construction budget and stair renderer. The base
+  quest graph still uses `S.area`; upper rooms are optional destinations
+  inside a single host area. See `docs/4TAK-vertical-design.md` for limits
+  and the exported-map check.
 - Hub support is a single loop (4TAK_01 -> ... -> 4TAK_07 -> 4TAK_01). Branching
   hubs with cross-level triggers are not built yet.
 - Monster navigation uses engine-side 4TAK nav plus `point_combat` hints; the

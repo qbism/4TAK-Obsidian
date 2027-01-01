@@ -20,6 +20,7 @@
 //----------------------------------------------------------------------
 
 #include "m_lua.h"
+#include "nav_4TAK.h"
 
 #include <algorithm>
 #include <format>
@@ -271,6 +272,85 @@ int gui_import(lua_State *L)
 
     Script_Load(script_name);
 
+    return 0;
+}
+
+// LUA: load_text_file(filename) --> string
+//
+int gui_load_text_file(lua_State *L)
+{
+    const char *filename = luaL_checkstring(L, 1);
+
+    PHYSFS_File *fp = PHYSFS_openRead(filename);
+
+    if (!fp)
+    {
+        return luaL_error(L, "load_text_file: no such file: %s", filename);
+    }
+
+    const PHYSFS_sint64 len = PHYSFS_fileLength(fp);
+
+    std::string buffer;
+
+    if (len > 0)
+    {
+        buffer.resize(static_cast<size_t>(len));
+
+        const PHYSFS_sint64 got = PHYSFS_readBytes(fp, buffer.data(), buffer.size());
+
+        if (got != len)
+        {
+            PHYSFS_close(fp);
+            return luaL_error(L, "load_text_file: read failed: %s", filename);
+        }
+    }
+
+    PHYSFS_close(fp);
+
+    lua_pushlstring(L, buffer.data(), buffer.size());
+    return 1;
+}
+
+// LUA: nav_begin()
+//
+int gui_nav_begin(lua_State *L)
+{
+    NavQ2::Begin();
+    return 0;
+}
+
+// LUA: nav_add_node(flags, x, y, z, radius) --> index
+//
+int gui_nav_add_node(lua_State *L)
+{
+    const int    flags  = static_cast<int>(luaL_checkinteger(L, 1));
+    const double x      = luaL_checknumber(L, 2);
+    const double y      = luaL_checknumber(L, 3);
+    const double z      = luaL_checknumber(L, 4);
+    const int    radius = static_cast<int>(luaL_optinteger(L, 5, 16));
+
+    lua_pushinteger(L, NavQ2::AddNode(flags, x, y, z, radius));
+    return 1;
+}
+
+// LUA: nav_add_link(from, to, type, flags)
+//
+int gui_nav_add_link(lua_State *L)
+{
+    const int from  = static_cast<int>(luaL_checkinteger(L, 1));
+    const int to    = static_cast<int>(luaL_checkinteger(L, 2));
+    const int type  = static_cast<int>(luaL_optinteger(L, 3, 0));
+    const int flags = static_cast<int>(luaL_optinteger(L, 4, 0));
+
+    NavQ2::AddLink(from, to, type, flags);
+    return 0;
+}
+
+// LUA: nav_finish()
+//
+int gui_nav_finish(lua_State *L)
+{
+    NavQ2::Finish();
     return 0;
 }
 
@@ -796,6 +876,48 @@ int gui_add_module_option(lua_State *L)
     return 0;
 }
 
+// LUA: add_module_text_option(module, option, label, tooltip, longtip, gap, default)
+int gui_add_module_text_option(lua_State *L)
+{
+    std::string module = luaL_optstring(L, 1, "");
+    std::string option = luaL_optstring(L, 2, "");
+    std::string label = luaL_optstring(L, 3, "");
+    std::string tip = luaL_optstring(L, 4, "");
+    std::string longtip = luaL_optstring(L, 5, "");
+    int gap = luaL_optinteger(L, 6, 0);
+    std::string default_value = luaL_checkstring(L, 7);
+
+    SYS_ASSERT(!module.empty() && !option.empty());
+#ifndef OBSIDIAN_CONSOLE_ONLY
+    if (!main_win)
+    {
+        return 0;
+    }
+
+    if (has_added_buttons)
+    {
+        FatalError("Script problem: gui.add_module_text_option called late.\n");
+    }
+
+    for (int i = 0; i < main_win->mod_tabs->children(); i++)
+    {
+        UI_CustomMods *tab = (UI_CustomMods *)main_win->mod_tabs->child(i);
+        UI_Module *mod = tab->FindID(module);
+        if (mod)
+        {
+            if (!mod->FindTextOpt(option))
+            {
+                tab->AddTextOption(module, option, label, tip, longtip, gap, default_value);
+            }
+            return 0;
+        }
+    }
+
+    FatalError("Script problem: gui.add_module_text_option called for non-existent module!\n");
+#endif
+    return 0;
+}
+
 // LUA: add_module_option(module, option, label, tooltip, gap)
 //
 int gui_add_module_slider_option(lua_State *L)
@@ -1044,6 +1166,34 @@ int gui_set_module_button_option(lua_State *L)
     return 0;
 }
 
+// LUA: set_module_text_option(module, option, value)
+int gui_set_module_text_option(lua_State *L)
+{
+    std::string module = luaL_optstring(L, 1, "");
+    std::string option = luaL_optstring(L, 2, "");
+    std::string value = luaL_optstring(L, 3, "");
+
+    SYS_ASSERT(!module.empty() && !option.empty());
+#ifndef OBSIDIAN_CONSOLE_ONLY
+    if (!main_win)
+    {
+        return 0;
+    }
+
+    for (int i = 0; i < main_win->mod_tabs->children(); i++)
+    {
+        UI_CustomMods *tab = (UI_CustomMods *)main_win->mod_tabs->child(i);
+        if (tab->SetTextOption(module, option, value))
+        {
+            return 0;
+        }
+    }
+
+    return luaL_error(L, "set_module_text_option: unknown option '%s.%s'\n", module.c_str(), option.c_str());
+#endif
+    return 0;
+}
+
 // LUA: get_module_slider_value(module, option)
 int gui_get_module_slider_value(lua_State *L)
 {
@@ -1196,6 +1346,15 @@ int gui_random_int(lua_State *L)
 {
     lua_Integer value = twister_UInt();
     lua_pushnumber(L, value);
+    return 1;
+}
+
+// LUA: seed_key() --> stable decimal key for deterministic Lua substreams
+//
+int gui_seed_key(lua_State *L)
+{
+    const std::string value = std::to_string(next_rand_seed);
+    lua_pushstring(L, value.c_str());
     return 1;
 }
 
@@ -1386,7 +1545,9 @@ int generate_midi_track(lua_State *L)
     if (!steve_output.empty())
         TransferMEMtoWAD((const uint8_t *)steve_output.data(), steve_output.size(), midi_file);
 
+#ifndef OBSIDIAN_CONSOLE_ONLY
     Main::Ticker();
+#endif
 
     return 0;
 }
@@ -1479,12 +1640,14 @@ static const luaL_Reg gui_script_funcs[] = {
     {"add_module_header", gui_add_module_header},
     {"add_module_url", gui_add_module_url},
     {"add_module_option", gui_add_module_option},
+    {"add_module_text_option", gui_add_module_text_option},
     {"add_module_slider_option", gui_add_module_slider_option},
     {"add_module_button_option", gui_add_module_button_option},
     {"add_option_choice", gui_add_option_choice},
     {"set_module_option", gui_set_module_option},
     {"set_module_slider_option", gui_set_module_slider_option},
     {"set_module_button_option", gui_set_module_button_option},
+    {"set_module_text_option", gui_set_module_text_option},
     {"get_module_slider_value", gui_get_module_slider_value},
     {"get_module_button_value", gui_get_module_button_value},
 
@@ -1496,10 +1659,16 @@ static const luaL_Reg gui_script_funcs[] = {
     {"abort", gui_abort},
     {"random", gui_random},
     {"random_int", gui_random_int},
+    {"seed_key", gui_seed_key},
     {"reseed_rng", gui_reseed_rng},
 
     // file & directory functions
     {"import", gui_import},
+    {"load_text_file", gui_load_text_file},
+    {"nav_begin", gui_nav_begin},
+    {"nav_add_node", gui_nav_add_node},
+    {"nav_add_link", gui_nav_add_link},
+    {"nav_finish", gui_nav_finish},
     {"set_import_dir", gui_set_import_dir},
     {"get_install_dir", gui_get_install_dir},
     {"scan_directory", gui_scan_directory},
@@ -1969,6 +2138,21 @@ std::string ob_get_param(const std::string &parameter)
     }
 
     std::string param = luaL_optlstring(LUA_ST, -1, "", NULL);
+
+    // remove result from lua stack
+    lua_pop(LUA_ST, 1);
+
+    return param;
+}
+
+std::string ob_param_or(const std::string &parameter, const std::string &fallback)
+{
+    if (!Script_CallFunc("ob_param_or", 2, {parameter, fallback}))
+    {
+        return fallback;
+    }
+
+    std::string param = luaL_optlstring(LUA_ST, -1, fallback.c_str(), NULL);
 
     // remove result from lua stack
     lua_pop(LUA_ST, 1);

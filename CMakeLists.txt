@@ -113,9 +113,11 @@ set(OBSIDIAN_SOURCE_FILES
     source/dm_prefab.cc
     source/ff_main.cc
     source/g_doom.cc
+    source/g_4TAK.cc
     source/lex.yy.c
     source/lib_argv.cc
     source/lib_midi.cc
+    source/lib_pak.cc
     source/lib_tga.cc
     source/lib_util.cc
     source/lib_wad.cc
@@ -127,10 +129,13 @@ set(OBSIDIAN_SOURCE_FILES
     source/m_options.cc
     source/m_trans.cc
     source/main.cc
+    source/nav_4TAK.cc
     source/poly_map.cc
     source/poly.cc
     source/poly_util.cc
     source/poly_wad.cc
+    source/4TAK_assets.cc
+    source/4TAK_map.cc
     source/sys_assert.cc
     source/sys_debug.cc
     source/sys_twister.cc
@@ -147,6 +152,7 @@ if (NOT OBSIDIAN_CONSOLE_ONLY)
     source/m_theme.cc
     source/ui_boxes.cc
     source/ui_build.cc
+    source/ui_console.cc
     source/ui_game.cc
     source/ui_hyper.cc
     source/ui_map.cc

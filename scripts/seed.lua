@@ -67,6 +67,24 @@
 --]]
 
 
+--class Z_SPAN
+--[[
+    --
+    -- A vertical occupancy interval on a seed.  4TAK has true 3D
+    -- geometry, so the same XY footprint can hold more than one space
+    -- when their z ranges are disjoint (e.g. a room and a mezzanine
+    -- above it).  The classic 'area' pointer on the seed is kept for
+    -- all of the 2D layout logic, while 'z_spans' records the stack.
+    --
+
+    z1, z2  -- bottom and top of the occupied interval
+
+    owner   -- AREA (or a MEZZANINE record) which owns the interval
+    kind    -- "room", "mezzanine", "stair", ...
+    name    -- debug name of the owner
+--]]
+
+
 --class EDGE
 --[[
     --
@@ -253,6 +271,7 @@ function SEED_CLASS.join_halves(S)
   S2.area = nil
   S2.room = nil
   S2.edge = nil
+  S2.z_spans = nil
 end
 
 
@@ -525,6 +544,184 @@ function SEED_CLASS.make_brush(S)
 end
 
 
+------------------------------------------------------------------------
+--  Vertical occupancy
+------------------------------------------------------------------------
+--
+--  These helpers let a space claim a seed footprint independently of the
+--  single 'area' pointer.  They are purely additive: nothing in the old
+--  2D pipeline reads 'z_spans', so normal maps behave exactly as before.
+--
+
+function SEED_CLASS.add_z_span(S, span)
+  assert(span, "add_z_span: missing span")
+  assert(type(span.z1) == "number" and type(span.z2) == "number",
+         "add_z_span: span needs numeric z1 and z2")
+  assert(span.z1 == span.z1 and span.z2 == span.z2 and
+         span.z1 ~= math.huge and span.z1 ~= -math.huge and
+         span.z2 ~= math.huge and span.z2 ~= -math.huge,
+         "add_z_span: span heights must be finite")
+  assert(span.owner ~= nil, "add_z_span: span needs an owner")
+  assert(type(span.kind) == "string" and span.kind ~= "",
+         "add_z_span: span needs a kind")
+
+  if span.z2 < span.z1 then
+    span.z1, span.z2 = span.z2, span.z1
+  end
+
+  assert(span.z2 - span.z1 > 0.01, "add_z_span: span must have positive height")
+
+  if span.floor_h ~= nil then
+    assert(type(span.floor_h) == "number" and span.floor_h == span.floor_h and
+           span.floor_h >= span.z1 - 0.01 and span.floor_h < span.z2,
+           "add_z_span: walk surface must lie inside its occupied span")
+  end
+
+  S.z_spans = S.z_spans or {}
+
+  local free, blocker = S:z_span_free(span.z1, span.z2)
+  if not free then
+    error(string.format(
+      "add_z_span: seed (%d,%d) %s [%g..%g] overlaps %s [%g..%g]",
+      S.sx or -1, S.sy or -1, tostring(span.name or span.kind or "?"),
+      span.z1, span.z2, tostring(blocker.name or blocker.kind or "?"),
+      blocker.z1, blocker.z2))
+  end
+
+  table.insert(S.z_spans, span)
+  table.sort(S.z_spans, function(a, b)
+    if a.z1 == b.z1 then return a.z2 < b.z2 end
+    return a.z1 < b.z1
+  end)
+
+  return span
+end
+
+function SEED_CLASS.z_span_free(S, z1, z2)
+  -- Is this occupied interval free on the seed? Spans use [z1,z2)
+  -- semantics; boundaries which only touch are disjoint.
+
+  if z2 < z1 then z1, z2 = z2, z1 end
+
+  for _,span in ipairs(S.z_spans or {}) do
+    if z1 < span.z2 - 0.01 and span.z1 + 0.01 < z2 then
+      return false, span
+    end
+  end
+
+  return true
+end
+
+
+function SEED_CLASS.z_span_at(S, z)
+  for _,span in ipairs(S.z_spans or {}) do
+    -- Occupied ranges are half-open: [z1,z2). Two spaces may share a
+    -- boundary without making a query at that boundary ambiguous.
+    if z >= span.z1 and z < span.z2 then
+      return span
+    end
+  end
+
+  return nil
+end
+
+
+function SEED_CLASS.z_span_validate(S)
+  local list = S.z_spans or {}
+  local previous
+
+  for _,span in ipairs(list) do
+    if type(span.z1) ~= "number" or type(span.z2) ~= "number" or
+       span.z1 ~= span.z1 or span.z2 ~= span.z2 or
+       span.z1 == math.huge or span.z1 == -math.huge or
+       span.z2 == math.huge or span.z2 == -math.huge or
+       span.z2 - span.z1 <= 0.01 or span.owner == nil or
+       type(span.kind) ~= "string" or span.kind == "" then
+      error(string.format("vertical occupancy: invalid span on seed (%d,%d)",
+        S.sx or -1, S.sy or -1))
+    end
+
+    if span.floor_h ~= nil and
+       (type(span.floor_h) ~= "number" or span.floor_h ~= span.floor_h or
+        span.floor_h < span.z1 - 0.01 or span.floor_h >= span.z2) then
+      error(string.format(
+        "vertical occupancy: invalid walk surface on seed (%d,%d) for %s",
+        S.sx or -1, S.sy or -1, tostring(span.name or span.kind or "?")))
+    end
+
+    if previous and (previous.z1 > span.z1 or
+       (previous.z1 == span.z1 and previous.z2 > span.z2)) then
+      error(string.format("vertical occupancy: unsorted spans on seed (%d,%d)",
+        S.sx or -1, S.sy or -1))
+    end
+
+    if previous and previous.z2 - 0.01 > span.z1 then
+      error(string.format(
+        "vertical occupancy: overlapping spans on seed (%d,%d): %s [%g..%g] and %s [%g..%g]",
+        S.sx or -1, S.sy or -1,
+        tostring(previous.name or previous.kind or "?"), previous.z1, previous.z2,
+        tostring(span.name or span.kind or "?"), span.z1, span.z2))
+    end
+
+    previous = span
+  end
+
+  return #list
+end
+
+
+function Seed_validate_z_spans(SEEDS)
+  local span_total, seed_total, stacked_seeds = 0, 0, 0
+
+  for sx = 1, SEED_W do
+    for sy = 1, SEED_H do
+      local S = SEEDS[sx] and SEEDS[sx][sy]
+      if S and not S.is_dead then
+        local count = S:z_span_validate()
+        span_total = span_total + count
+        if count > 0 then seed_total = seed_total + 1 end
+        if count > 1 then stacked_seeds = stacked_seeds + 1 end
+      end
+    end
+  end
+
+  gui.printf("4TAK vertical occupancy: validated %d spans on %d seeds (%d stacked)\n",
+    span_total, seed_total, stacked_seeds)
+
+  return {spans = span_total, seeds = seed_total, stacked = stacked_seeds}
+end
+
+
+function SEED_CLASS.z_span_count(S)
+  return #(S.z_spans or {})
+end
+
+
+function SEED_CLASS.z_span_list_str(S)
+  local list = S.z_spans or {}
+
+  if table.empty(list) then
+    return "(none)"
+  end
+
+  local parts = {}
+
+  for _,span in pairs(list) do
+    table.insert(parts, string.format("[%.0f..%.0f] %s (%s)",
+      span.z1, span.z2, tostring(span.name or "?"), tostring(span.kind or "?")))
+  end
+
+  return table.concat(parts, " ; ")
+end
+
+
+function Seed_is_free_z(x, y, z1, z2)
+  assert(Seed_valid(x, y))
+
+  return SEEDS[x][y]:z_span_free(z1, z2)
+end
+
+
 ----------------------------------------------------------------------
 
 
@@ -541,6 +738,9 @@ function Seed_create(sx, sy, x1, y1)
 
     edge   = {},
     m_cell = {},
+
+    -- vertical occupancy intervals (see Z_SPAN above)
+    z_spans = {},
   }
 
   S.x2 = S.x1 + SEED_SIZE

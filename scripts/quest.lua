@@ -790,14 +790,14 @@ function Quest_perform_division(LEVEL, info)
   end
 
 
-  local function transfer_existing_goals(Q1, Q2)
+  local function transfer_existing_goals(Q1, TAK4)
 gui.debugf("transfer_existing_goals:\n")
-    for i = #Q2.goals, 1, -1 do
-      local targ = Q2.goals[i]
+    for i = #TAK4.goals, 1, -1 do
+      local targ = TAK4.goals[i]
 
       if targ.room and targ.room.quest == Q1 then
 gui.debugf("   %s\n", targ.name)
-        table.insert(Q1.goals, table.remove(Q2.goals, i))
+        table.insert(Q1.goals, table.remove(TAK4.goals, i))
       end
     end
   end
@@ -818,9 +818,13 @@ gui.debugf("   %s\n", targ.name)
   local function pick_room_for_goal(Q1)
     local best
     local best_score = 0
+    local weights
+    if GAME.format == "4TAK" and #info.leafs > 1 then
+      weights = TAK4_FACILITY.goal_weights(LEVEL, info)
+    end
 
     for _,R in pairs(info.leafs) do
-      local score = eval_goal_room(Q1, R)
+      local score = weights and TAK4_FACILITY.ticket(weights[R]) or eval_goal_room(Q1, R)
 
       if score > best_score then
         best = R
@@ -876,51 +880,51 @@ gui.debugf("  %s @ %s in %s\n", goal.name, R.name, Q1.name)
   -- create the node
   local node = QuestNode_new(LEVEL)
 
-  local Q2 = assert(info.quest)
+  local TAK4 = assert(info.quest)
 
   -- create the new quest
   -- (for the first half, existing quest becomes second half)
 
   local Q1 = Quest_new(LEVEL)
 
-gui.debugf("Dividing %s,  first half is %s\n", Q2.name, Q1.name)
+gui.debugf("Dividing %s,  first half is %s\n", TAK4.name, Q1.name)
 
 
   -- link quests into node heirarchy
 
   node.before = Q1
-  node.after  = Q2
+  node.after  = TAK4
   node.conn   = info.conn
 
-  replace_with_node(Q2, node)
+  replace_with_node(TAK4, node)
 
   Q1.parent_node = node
-  Q2.parent_node = node
+  TAK4.parent_node = node
 
 
   -- setup quests, transfer stuff
 
-  Q1.entry = Q2.entry
-  Q2.entry = info.after_R
+  Q1.entry = TAK4.entry
+  TAK4.entry = info.after_R
 
   Q1.rooms = info.before
-  Q2.rooms = info.after
+  TAK4.rooms = info.after
 
   Q1.svolume = Quest_size_of_room_set(Q1.rooms)
-  Q2.svolume = Quest_size_of_room_set(Q2.rooms)
+  TAK4.svolume = Quest_size_of_room_set(TAK4.rooms)
 
   assign_quest(Q1)
-  assign_quest(Q2)
+  assign_quest(TAK4)
 
   -- do this AFTER assigning new 'quest' fields
-  transfer_existing_goals(Q1, Q2)
+  transfer_existing_goals(Q1, TAK4)
 
 
   -- add the new goals to the first quest
   place_new_goals(Q1)
 
   assert(not table.empty(Q1.goals))
-  assert(not table.empty(Q2.goals))
+  assert(not table.empty(TAK4.goals))
 
 
   -- lock the connection
@@ -952,12 +956,30 @@ function Quest_scan_all_conns(LEVEL, new_goals, do_quest)
 
     if do_quest and quest ~= do_quest then goto skip end
 
-    if need_joiner and
-       not (C.kind == "joiner" and
-            C.joiner_chunk.shape == "I" and
-            (C.joiner_chunk.sw >= 2 or C.joiner_chunk.sh >= 2))
-    then
+    -- 4TAK: only edge/joiner connections render doors, so only they
+    -- can carry a lock (a lock on a terminator/teleporter conn would
+    -- consume no key in the map and planned keys would go missing)
+    if GAME.format == "4TAK" and C.kind ~= "joiner" and C.kind ~= "edge" then
       goto skip
+    end
+
+    if need_joiner then
+      local ok = C.kind == "joiner" and
+                 C.joiner_chunk.shape == "I" and
+                 (C.joiner_chunk.sw >= 2 or C.joiner_chunk.sh >= 2)
+
+      -- 4TAK has door fabs for every connection shape
+      if GAME.format == "4TAK" then
+        ok = (C.kind == "joiner" or C.kind == "edge")
+
+        -- multi-key locks are a corridor of keyed doors, which only
+        -- exists as a straight joiner fab
+        if #new_goals >= 3 then
+          ok = (C.kind == "joiner" and C.joiner_chunk.shape == "I")
+        end
+      end
+
+      if not ok then goto skip end
     end
 
     -- must be same quest on each side
@@ -3039,8 +3061,8 @@ function Quest_room_themes(LEVEL)
 
     if table.empty(tab) then
       error("No rooms themes found for...\n" ..
-      "env: " .. env .. "\n" ..
-      "group: " .. group)
+      "env: " .. tostring(env) .. "\n" ..
+      "group: " .. tostring(group))
     end
 
     return tab
@@ -3152,7 +3174,10 @@ function Quest_room_themes(LEVEL)
 
     local building_tab = collect_usable_themes("building")
 
-    local max_room_theme = math.floor(PARAM.float_max_room_themes or 1)
+    -- games/themes can raise the default when they have a big enough
+    -- pool of room themes (a user setting always wins)
+    local max_room_theme = math.floor(PARAM.float_max_room_themes
+      or THEME.max_room_themes or GAME.max_room_themes or 1)
 
     if not PARAM.bool_avoid_room_theme_reuse or (PARAM.bool_avoid_room_theme_reuse and PARAM.bool_avoid_room_theme_reuse == 1) then
       for theme,odds in pairs(building_tab) do
@@ -3292,35 +3317,47 @@ function Quest_room_themes(LEVEL)
       R.beam_group = rand.key_by_probs(THEME.beam_groups)
     end
 
-    if PARAM.bool_dynamic_lights == 1 then
+    -- a theme can define its own lighting mood, which also works for
+    -- games (like 4TAK) that have no dynamic-lights option
+    if PARAM.bool_dynamic_lights == 1
+    or (THEME.light_group and PARAM.bool_dynamic_lights ~= 0) then
       LEVEL.light_group = {}
 
-      local tab = {}
-      table.name_up(LIGHT_GROUPS)
-      for _,LG in pairs(LIGHT_GROUPS) do
-        tab[LG.name] = LG.prob
+      if THEME.light_group then
+        -- the theme defines its own lighting mood
+        table.merge(LEVEL.light_group, THEME.light_group)
+        gui.printf("\nLevel light group: theme colours\n")
+        for c,_ in pairs(LEVEL.light_group) do
+          gui.printf("+ light_color: " .. c .."\n")
+        end
+      else
+        local tab = {}
+        table.name_up(LIGHT_GROUPS)
+        for _,LG in pairs(LIGHT_GROUPS) do
+          tab[LG.name] = LG.prob
+        end
+
+        local pick = rand.key_by_probs(tab)
+        gui.printf("\nLevel light group: " .. pick .. "\n")
+        if pick == "all" then goto skip end
+        local color_group = LIGHT_GROUPS[pick].shades
+
+        local c_tab = LIGHT_COLORS
+        if (OB_CONFIG.game == "doom2"
+        or OB_CONFIG.game == "doom1"
+        or OB_CONFIG.game == "ultdoom")
+        and not PARAM.obsidian_resource_pack_active then
+          c_tab = LIGHT_COLORS_COMPAT
+        end
+
+        for _,color_set in pairs(color_group) do
+          local c_pick = rand.key_by_probs(c_tab[color_set])
+          gui.printf("+ light_color: " .. c_pick .."\n")
+          LEVEL.light_group[c_pick] = 1
+        end
+
+        ::skip::
       end
-
-      local pick = rand.key_by_probs(tab)
-      gui.printf("\nLevel light group: " .. pick .. "\n")
-      if pick == "all" then goto skip end
-      local color_group = LIGHT_GROUPS[pick].shades
-
-      local c_tab = LIGHT_COLORS
-      if (OB_CONFIG.game == "doom2"
-      or OB_CONFIG.game == "doom1"
-      or OB_CONFIG.game == "ultdoom")
-      and not PARAM.obsidian_resource_pack_active then
-        c_tab = LIGHT_COLORS_COMPAT
-      end
-
-      for _,color_set in pairs(color_group) do
-        local c_pick = rand.key_by_probs(c_tab[color_set])
-        gui.printf("+ light_color: " .. c_pick .."\n")
-        LEVEL.light_group[c_pick] = 1
-      end
-
-      ::skip::
     end
   end
 
@@ -3802,6 +3839,301 @@ function Quest_make_quests(LEVEL)
 
   Quest_nice_items(LEVEL)
 
+  ArcTAK4_classify(LEVEL)
+
   Monster_pacing(LEVEL)
   Monster_assign_bosses(LEVEL)
+
+  ArcTAK4_dump(LEVEL)
+end
+
+
+-- Simulate key/switch acquisition over the room graph and make sure the
+-- exit can be reached.  This catches keys placed behind their own door
+-- and other softlocks.
+function Quest_validate_reachability(LEVEL)
+  local start = LEVEL.start_room
+  local finish = LEVEL.exit_room
+
+  if not start or not finish then return true end
+
+  local reach = { [start] = true }
+  local keys = {}
+  local switches = {}
+
+  local function goal_satisfied(G)
+    if G.kind == "KEY" then
+      if not G.item then return true end
+      return keys[G.item] == true
+    elseif G.kind == "SWITCH" then
+      local id = G.item or G.tag
+      if not id then return true end
+      return switches[id] == true
+    end
+    return true
+  end
+
+  local changed = true
+
+  while changed do
+    changed = false
+
+    -- collect goals found in reachable rooms
+    for _, Q in ipairs(LEVEL.quests or {}) do
+      for _, G in ipairs(Q.goals or {}) do
+        if G.room and reach[G.room] then
+          if G.kind == "KEY" and G.item and not keys[G.item] then
+            keys[G.item] = true
+            changed = true
+          elseif G.kind == "SWITCH" then
+            local id = G.item or G.tag
+            if id and not switches[id] then
+              switches[id] = true
+              changed = true
+            end
+          end
+        end
+      end
+    end
+
+    -- traverse connections whose locks are satisfied
+    for _, C in ipairs(LEVEL.conns or {}) do
+      local a, b = C.R1, C.R2
+
+      if a and b and (reach[a] ~= reach[b]) then
+        local pass = true
+
+        if C.lock then
+          for _, G in ipairs(C.lock.goals or {}) do
+            if not goal_satisfied(G) then
+              pass = false
+              break
+            end
+          end
+        end
+
+        if pass then
+          if reach[a] then reach[b] = true else reach[a] = true end
+          changed = true
+        end
+      end
+    end
+  end
+
+  if reach[finish] then
+    return true
+  end
+
+  gui.printf("\nREACHABILITY WARNING: exit room %s is not reachable!\n", tostring(finish.name))
+
+  local num_keys = 0
+  for _ in pairs(keys) do num_keys = num_keys + 1 end
+  gui.printf("  keys collected: %d\n", num_keys)
+
+  for _, C in ipairs(LEVEL.conns or {}) do
+    if C.lock and not (reach[C.R1] and reach[C.R2]) then
+      local needs = {}
+
+      for _, G in ipairs(C.lock.goals or {}) do
+        table.insert(needs, (G.kind or "?") .. ":" .. tostring(G.item or G.tag))
+      end
+
+      gui.printf("  blocked: %s (%s -- %s) needs %s\n",
+        tostring(C.name), tostring(C.R1 and C.R1.name), tostring(C.R2 and C.R2.name),
+        table.concat(needs, ", "))
+    end
+  end
+
+  return false
+end
+
+
+-- Layout quality metrics for short-circuit detection, evaluated on
+-- the room/conn graph after quests are assigned (pre-render).  A
+-- layout is rejected (caller returns "runt" so Level_make_level
+-- reseeds and retries) when:
+--   * the exit is unreachable in the layered key/switch graph, or
+--   * a lock is bypassable: both its rooms are already connected
+--     through unlocked connections, so the lock gates nothing, or
+--   * too much of the level is avoidable: the shortest
+--     start->exit route (full graph, svolume-weighted, secrets
+--     excluded) covers less than 55% of the level, so a player
+--     can skip large portions outright.
+function Quest_layout_metrics(LEVEL)
+  local start = LEVEL.start_room
+  local finish = LEVEL.exit_room
+  local m = {ok=true, reachable=true, bypass=0, avoidable=0, reasons={}}
+  if not start or not finish then return m end
+
+  local function bfs_from(src, pass)
+    local seen = {[src]=true}
+    local q = {src}
+    for _, R in ipairs(q) do
+      for _, C in ipairs(R.conns or {}) do
+        if pass(C) then
+          local N = C:other_room(R)
+          if N and not seen[N] then
+            seen[N] = true
+            table.insert(q, N)
+          end
+        end
+      end
+    end
+    return seen
+  end
+
+  -- A doorway whose seed carries blocking chunk content (furniture
+  -- on the door seed) is passable in the graph but blocked in the
+  -- BSP; the C++ nav check then fails rooms the graph calls
+  -- reachable.  Treat such conns as blocked in progression checks.
+  local function door_blocked(C)
+    for _, E in ipairs({C.E1, C.E2}) do
+      local S = E and E.S
+      local Ch = S and S.chunk
+      if Ch and Ch.content and Ch.content ~= "NOTHING" then return true end
+    end
+    return false
+  end
+  m.blocked_doors = 0
+  for _, C in ipairs(LEVEL.conns or {}) do
+    if door_blocked(C) then m.blocked_doors = m.blocked_doors + 1 end
+  end
+
+  -- layered progression reachability (same semantics as validate)
+  local reach = {[start]=true}
+  local keys, switches = {}, {}
+  local function goal_satisfied(G)
+    if G.kind == "KEY" then
+      if not G.item then return true end
+      return keys[G.item] == true
+    elseif G.kind == "SWITCH" then
+      local id = G.item or G.tag
+      if not id then return true end
+      return switches[id] == true
+    end
+    return true
+  end
+  local changed = true
+  while changed do
+    changed = false
+    for _, Q in ipairs(LEVEL.quests or {}) do
+      for _, G in ipairs(Q.goals or {}) do
+        if G.room and reach[G.room] then
+          if G.kind == "KEY" and G.item and not keys[G.item] then
+            keys[G.item] = true
+            changed = true
+          elseif G.kind == "SWITCH" then
+            local id = G.item or G.tag
+            if id and not switches[id] then
+              switches[id] = true
+              changed = true
+            end
+          end
+        end
+      end
+    end
+    for _, C in ipairs(LEVEL.conns or {}) do
+      local a, b = C.R1, C.R2
+      if a and b and (reach[a] ~= reach[b]) and not door_blocked(C) then
+        local pass = true
+        if C.lock then
+          for _, G in ipairs(C.lock.goals or {}) do
+            if not goal_satisfied(G) then pass = false break end
+          end
+        end
+        if pass then
+          if reach[a] then reach[b] = true else reach[a] = true end
+          changed = true
+        end
+      end
+    end
+  end
+  m.reachable = reach[finish] and true or false
+
+  -- bypassable locks: both sides already connected unlockedly
+  local open_seen = bfs_from(start, function(C)
+    return not C.lock and not C.is_secret and C.kind ~= "teleporter"
+  end)
+  for _, C in ipairs(LEVEL.conns or {}) do
+    if C.lock and C.R1 and C.R2 and open_seen[C.R1] and open_seen[C.R2] then
+      m.bypass = m.bypass + 1
+    end
+  end
+
+  -- avoidable fraction: share of the level a player can skip by
+  -- taking the shortest start->exit route (full graph, locks
+  -- ignored, secrets excluded).  1 - (rooms on a shortest path /
+  -- total rooms), svolume-weighted via BFS layers: rooms at BFS
+  -- depth d are "on a shortest path" only along one chain, so use
+  -- the room count along one shortest path instead.
+  local pass_all = function(C) return not C.is_secret end
+  local dist = {[start]=0}
+  local q = {start}
+  for _, R in ipairs(q) do
+    for _, C in ipairs(R.conns or {}) do
+      if pass_all(C) then
+        local N = C:other_room(R)
+        if N and not dist[N] then
+          dist[N] = dist[R] + 1
+          table.insert(q, N)
+        end
+      end
+    end
+  end
+  local tot, path_weight = 0, 0
+  if dist[finish] then
+    -- weight of one shortest path: walk back greedily choosing the
+    -- largest-svolume predecessor at each depth
+    local cur, guard = finish, 0
+    while cur and guard < 10000 do
+      path_weight = path_weight + (cur.svolume or 1)
+      if cur == start then break end
+      local best
+      for _, C in ipairs(cur.conns or {}) do
+        local N = C:other_room(cur)
+        if N and dist[N] == dist[cur] - 1 then
+          if not best or (N.svolume or 1) > (best.svolume or 1) then best = N end
+        end
+      end
+      cur = best
+      guard = guard + 1
+    end
+  end
+  for _, R in ipairs(LEVEL.rooms) do
+    if not R.is_secret then tot = tot + (R.svolume or 1) end
+  end
+  m.avoidable = tot > 0 and (1 - path_weight / tot) or 0
+  m.pathlen = dist[finish] and (dist[finish] + 1) or 0
+
+  -- dead ends and loopiness of the room graph (secrets excluded):
+  -- cyclomatic number E - V + 1 (assumes one component)
+  local verts, edges = 0, 0
+  m.deadends = 0
+  for _, R in ipairs(LEVEL.rooms) do
+    if not R.is_secret then
+      verts = verts + 1
+      local deg = 0
+      for _, C in ipairs(R.conns or {}) do
+        if not C.is_secret then deg = deg + 1 end
+      end
+      if deg <= 1 and R ~= finish then m.deadends = m.deadends + 1 end
+    end
+  end
+  for _, C in ipairs(LEVEL.conns or {}) do
+    if not C.is_secret and C.R1 and C.R2 and
+       not C.R1.is_secret and not C.R2.is_secret then
+      edges = edges + 1
+    end
+  end
+  m.loops = edges - verts + 1
+
+  if not m.reachable then table.insert(m.reasons, "exit unreachable") end
+  if m.bypass > 0 then
+    table.insert(m.reasons, string.format("%d lock(s) bypassable via unlocked routes", m.bypass))
+  end
+  if m.avoidable > 0.45 then
+    table.insert(m.reasons, string.format("avoidable fraction %.2f > 0.45", m.avoidable))
+  end
+  m.ok = #m.reasons == 0
+  return m
 end

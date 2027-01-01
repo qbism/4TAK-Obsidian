@@ -3338,14 +3338,17 @@ function Cave_build_a_park(LEVEL, R, entry_h, SEEDS)
       where = "point",
     }
 
-    local def = Fab_pick(LEVEL, reqs)
+    -- themes without bridge prefabs simply get no bridge fab
+    local def = Fab_pick(LEVEL, reqs, true)
 
-    local mx = area.base_x + (bx - 1) * 64 + 64
-    local my = area.base_y + (by - 1) * 64 + 32
+    if def then
+      local mx = area.base_x + (bx - 1) * 64 + 64
+      local my = area.base_y + (by - 1) * 64 + 32
 
-    local T = Trans.spot_transform(mx, my, entry_h, 2)
+      local T = Trans.spot_transform(mx, my, entry_h, 2)
 
-    Fabricate(LEVEL, R, def, T, {})
+      Fabricate(LEVEL, R, def, T, {})
+    end
   end
 
 
@@ -5069,7 +5072,9 @@ function Cave_build_a_scenic_vista(LEVEL, area, SEEDS)
 
     local FL = new_blob()
 
-    FL.floor_h = get_most_extreme_neighbor_floor(area, "lowest") - 8192
+    -- 4TAK: a thin sky plate under the lowest neighbour, not a deep column
+    FL.floor_h = get_most_extreme_neighbor_floor(area, "lowest") -
+                 (GAME.format == "4TAK" and 16 or 8192)
 
     FL.floor_mat = assert("_SKY" --[[area.zone.fence_mat]])
 
@@ -5177,7 +5182,7 @@ function Cave_build_a_scenic_vista(LEVEL, area, SEEDS)
     local FL = new_blob()
 
     local main_h = get_most_extreme_neighbor_floor(area, "lowest")
-    FL.floor_h = main_h - 8192
+    FL.floor_h = main_h - (GAME.format == "4TAK" and 16 or 8192)
     FL.floor_mat = "_SKY"
 
     temp_install_floor(FL)

@@ -23,7 +23,11 @@ gui.import("shapes")
 gui.import("util")
 gui.import("brush")
 gui.import("prefab")
-gui.import("autodetail")
+gui.import("prefab_4TAK")
+gui.import("geometry_4TAK")
+gui.import("facility_4TAK")
+gui.import("machinery_4TAK")
+gui.import("nav_4TAK")gui.import("autodetail")
 
 gui.import("seed")
 --gui.import("shapes")
@@ -37,9 +41,11 @@ gui.import("cave")
 gui.import("layout")
 gui.import("render")
 gui.import("room")
-
+gui.import("mezzanine")
 gui.import("fight")
 gui.import("monster")
+gui.import("arc_4TAK")
+gui.import("ambience_4TAK")
 gui.import("item")
 gui.import("naming")
 gui.import("title_gen")
@@ -101,7 +107,11 @@ function ob_match_game(T)
 
   -- special check: if required game is "doomish" then allow any
   -- of the DOOM games to match.
+  -- 4TAK extends doom2, which would otherwise pull every doomish
+  -- module/option into the 4TAK GUI; doomish content is Doom-only
+  -- there (modules that DO apply opt back in with game="any").
   if T.game == "doomish" then
+     if OB_CONFIG.game == "4TAK" then return false end
      T.game = { doom1=1, doom2=1 }
   end
 
@@ -629,7 +639,7 @@ function ob_set_mod_option(name, option, value)
   -- this can only happen while parsing the CONFIG.TXT file
   -- (containing some no-longer-used value).
   if not opt.valuator then
-    if not opt.avail_choices[value] then
+    if opt.avail_choices and not opt.avail_choices[value] then
       warning("invalid choice: %s (for option %s.%s)\n", value, name, option)
       return
     end
@@ -644,6 +654,8 @@ function ob_set_mod_option(name, option, value)
       gui.set_module_slider_option(name, option, value)
     elseif opt.valuator == "button" then
       gui.set_module_button_option(name, option, tonumber(value))
+    elseif opt.valuator == "text" then
+      gui.set_module_text_option(name, option, value)
     end
   end
 
@@ -1214,6 +1226,7 @@ function ob_restart()
         end
 
         for _,opt in pairs(list) do
+          if opt.game and not ob_match_game(opt) then goto justaheader end
           assert(opt.label)
           if string.match(opt.name, "header_") then
             gui.add_module_header(mod.name, opt.name, opt.label, opt.gap)
@@ -1243,6 +1256,13 @@ function ob_restart()
               gui.add_module_button_option(mod.name, opt.name, opt.label, opt.tooltip, opt.longtip, opt.gap, opt.randomize_group or "", tostring(opt.default))
               opt.value = opt.default
               gui.set_module_button_option(mod.name, opt.name, opt.value)
+            elseif opt.valuator == "text" then
+              if opt.default == nil then
+                opt.default = ""
+              end
+              gui.add_module_text_option(mod.name, opt.name, opt.label, opt.tooltip, opt.longtip, opt.gap, tostring(opt.default))
+              opt.value = tostring(opt.default)
+              gui.set_module_text_option(mod.name, opt.name, opt.value)
             end
           else
             -- select a default value
@@ -1472,8 +1492,11 @@ function ob_init()
     local list = {}
 
     for name, opt in pairs(options) do
-      opt.name = name
-      list[#list + 1] = opt
+      -- per-option game compatibility (e.g. Doom-only options)
+      if not (opt.game and not ob_match_game(opt)) then
+        opt.name = name
+        list[#list + 1] = opt
+      end
     end
 
     table.sort(list, button_sorter)
@@ -1553,6 +1576,23 @@ function ob_init()
 
           gui.set_module_button_option(mod.name, opt.name, opt.value)
 
+        elseif opt.valuator == "text" then
+          opt.default = opt.default or ""
+
+          gui.add_module_text_option(
+            mod.name,
+            opt.name,
+            opt.label,
+            opt.tooltip,
+            opt.longtip,
+            opt.gap,
+            tostring(opt.default)
+          )
+
+          opt.value = tostring(opt.default)
+
+          gui.set_module_text_option(mod.name, opt.name, opt.value)
+
         -- normal choice options
         else
           assert(opt.choices)
@@ -1620,6 +1660,11 @@ function ob_game_format()
 
   assert(game)
 
+  -- a game may explicitly override the format of the game it extends
+  if game.format then
+    return game.format
+  end
+
   if game.extends then
     game = assert(OB_GAMES[game.extends])
   end
@@ -1652,6 +1697,12 @@ function ob_get_param(parameter)
     return tostring(param)
   end
 
+end
+
+function ob_param_or(name, default)
+  if PARAM and PARAM[name] ~= nil then return PARAM[name] end
+  if OB_CONFIG and OB_CONFIG[name] ~= nil then return OB_CONFIG[name] end
+  return default
 end
 
 function ob_hexen_ceiling_check(thing_id)
@@ -1756,6 +1807,10 @@ function ob_default_filename()
   local name_tab = {}
   if OB_CONFIG.game == "chex1" then
     name_tab = CHEX1.NAMES
+  elseif OB_CONFIG.game == "4TAK" then
+    -- doomish no longer matches 4TAK (see ob_match_game); the
+    -- filename word pool is just random title words
+    name_tab = DOOM.NAMES
   elseif ob_match_game({game = "doomish"}) then
     name_tab = DOOM.NAMES
   elseif OB_CONFIG.game == "hacx" then
@@ -1819,7 +1874,9 @@ function ob_default_filename()
       formatstring = "custom"
    end
 
-   return gui.format_prefix(levelcount, OB_CONFIG.game, OB_CONFIG.port, OB_CONFIG.theme, formatstring) .. str .. ".wad"
+   local ext = (ob_game_format() == "4TAK") and ".pak" or ".wad"
+
+   return gui.format_prefix(levelcount, OB_CONFIG.game, OB_CONFIG.port, OB_CONFIG.theme, formatstring) .. str .. ext
 
  end
 

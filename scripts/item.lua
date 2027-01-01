@@ -150,6 +150,13 @@ function Player_give_stuff(hmodel, give_list)
                  hmodel.class, give.weapon)
 
       hmodel.weapons[give.weapon] = 1
+
+    elseif give.armor then
+      gui.debugf("Giving [%s] armor: %d\n",
+                 hmodel.class, give.armor)
+
+      hmodel.stats.armor = (hmodel.stats.armor or 0) + give.armor
+
     else
       error("Bad give item : not health, ammo or weapon")
     end
@@ -749,6 +756,9 @@ function Item_pickups_for_class(LEVEL, CL)
       props.flags = DOOM_FLAGS.EASY + DOOM_FLAGS.MEDIUM + DOOM_FLAGS.HARD
     end
 
+    LEVEL.item_stats = LEVEL.item_stats or {}
+    LEVEL.item_stats[item_name] = (LEVEL.item_stats[item_name] or 0) + 1
+
     Trans.entity(item_name, x, y, z, props)
   end
 
@@ -927,6 +937,11 @@ function Item_pickups_for_class(LEVEL, CL)
       bonus = bonus + R.hazard_health * HEALTH_FACTORS[OB_CONFIG.health]
     end
 
+    -- 4TAK encounter arc : arenas and finales get more ammo nearby
+    if GAME.format == "4TAK" and stat ~= "health" then
+      bonus = bonus + ArcTAK4_ammo_bonus(R, stat)
+    end
+
     if PARAM.bool_scale_items_with_map_size and PARAM.bool_scale_items_with_map_size == 1 then
       bonus = bonus * (1 + (LEVEL.map_W / 75))
     end
@@ -1083,6 +1098,110 @@ function Item_pickups_for_class(LEVEL, CL)
 
   for _,R in pairs(LEVEL.rooms) do
     pickups_in_room(R)
+  end
+
+  -- 4TAK supply balancing: spend leftover item spots on ammo/health
+  -- when the monster threat is under-supplied.
+  if GAME.format == "4TAK" then
+    local total_hp = 0
+    local ammo, health = 0, 0
+
+    for name,n in pairs(LEVEL.mon_stats or {}) do
+      local info = GAME.MONSTERS[name] or GAME.ENTITIES[name]
+      total_hp = total_hp + ((info and info.health) or 20) * n
+
+      if info and info.give then
+        for _,g in ipairs(info.give) do
+          if g.ammo   then ammo   = ammo   + g.count * n end
+          if g.health then health = health + g.health * n end
+        end
+      end
+    end
+
+    for name,n in pairs(LEVEL.item_stats or {}) do
+      local info = GAME.PICKUPS[name] or GAME.WEAPONS[name] or GAME.NICE_ITEMS[name]
+
+      if info and info.give then
+        for _,g in ipairs(info.give) do
+          if g.ammo   then ammo   = ammo   + g.count * n end
+          if g.health then health = health + g.health * n end
+        end
+      end
+    end
+
+    local want_ammo   = total_hp * 0.5
+    local want_health = total_hp * 0.15
+
+    local function free_spot(R)
+      for _,spot in ipairs(R.item_spots or {}) do
+        if not spot.used then
+          spot.used = true
+          return spot
+        end
+      end
+    end
+
+    local function ammo_pickup_for_room(R)
+      local stats = R.item_stats[CL] or {}
+      local best_stat, best_qty
+
+      for stat,qty in pairs(stats) do
+        if stat ~= "health" and qty > 0 then
+          local available = false
+          for _,info in pairs(GAME.PICKUPS) do
+            if (info.add_prob or 0) > 0 and info.give and
+               info.give[1] and info.give[1].ammo == stat then
+              available = true
+              break
+            end
+          end
+
+          if available and (not best_qty or qty > best_qty or
+             (qty == best_qty and stat < best_stat)) then
+            best_stat, best_qty = stat, qty
+          end
+        end
+      end
+
+      if best_stat then
+        return decide_pickup(R, best_stat, best_qty)
+      end
+    end
+
+    for _,R in pairs(LEVEL.rooms) do
+      local ammo_low = ammo < want_ammo
+      local health_low = health < want_health
+      if ammo_low or health_low then
+        -- Add at most one supplemental pickup in a room; the ordinary
+        -- item pass already distributes the weapon-specific supplies.
+        local add_ammo = ammo_low and (not health_low or
+          ammo / want_ammo <= health / want_health)
+        local item
+
+        if add_ammo then
+          item = ammo_pickup_for_room(R)
+        elseif health_low then
+          item = decide_pickup(R, "health", want_health - health)
+        end
+
+        -- If this room has no unmet ammo type, use its one supplement for
+        -- health instead of falling back to an unrelated shell box.
+        if not item and health_low then
+          item = decide_pickup(R, "health", want_health - health)
+          add_ammo = false
+        end
+
+        local spot = item and free_spot(R)
+        if spot then
+          place_item_in_spot(item.name, spot)
+          if add_ammo then
+            ammo = ammo + item.give[1].count
+          else
+            health = health + (item.give[1].health or 0)
+          end
+        end
+      end
+    end
   end
 end
 

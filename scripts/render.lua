@@ -955,6 +955,7 @@ function Render_junction(LEVEL, A, S, dir, SEEDS, walls)
   -- natural, scenic, void and liquid edges have their own geometry or
   -- no continuous floor to continue; sealing those produced curb-like
   -- strips beside or above fluids.
+  if S.tak4_crossing and S.tak4_crossing[dir] then return end
   if GAME.format == "4TAK" and N and N.area and N.area ~= A
   and A.mode == "floor" and N.area.mode == "floor"
   and A.floor_h and N.area.floor_h and A.floor_h ~= N.area.floor_h
@@ -2303,7 +2304,17 @@ function Render_chunk(LEVEL, chunk, SEEDS)
 
       if not LEVEL.placed_key_items[key_id] then
         LEVEL.placed_key_items[key_id] = true
-        Trans.entity(key_id, chunk.mx, chunk.my, z1 + 16, { angle = geom.ANGLES[dir] or 0 })
+        local angle = geom.ANGLES[dir] or 0
+        if LEVEL.storeys and not chunk.lock and chunk.area.room and
+           not chunk.area.room.is_secret and key_goal.chunk==chunk and
+           table.has_elem(chunk.area.room.goals or {},key_goal) then
+          -- Keep the original world position until the closed-gate nav
+          -- flood can prove a replacement is on the same progression tier.
+          local x,y = Trans.apply_xy(chunk.mx,chunk.my)
+          key_goal.tak4_spawn = {id=key_id,x=x,y=y,z=Trans.apply_z(z1+16),angle=angle}
+        else
+          Trans.entity(key_id, chunk.mx, chunk.my, z1 + 16, { angle = angle })
+        end
       end
     else
       Trans.entity(key_goal.item, chunk.mx, chunk.my, z1 + 16, { angle = geom.ANGLES[dir] or 0 })

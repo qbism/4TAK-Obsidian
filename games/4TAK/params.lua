@@ -35,6 +35,8 @@ TAK4.PARAMETERS =
   -- typical floor-to-floor pitch: 144 clear + 48 slab.  The slab may
   -- be carved upward (coffers/recesses) by up to 32, leaving >= 16.
   floor_pitch       = 192,
+  -- Requested storeys including ground, subject to footprint and BSP limits.
+  tak4_storeys      = 4,
   slab_thickness    = 48,
   slab_recess_max   = 32,
   slab_min_thickness = 16,

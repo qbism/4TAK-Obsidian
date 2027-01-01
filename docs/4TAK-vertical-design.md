@@ -37,16 +37,74 @@ and internal doorway are 192 wide. `LEVEL.storeys` records upper rooms and
 links. Navigation counts upper room nodes separately from stair nodes.
 Rewards and encounters use the upper floor and respect the divider jambs.
 
-The first pass chooses at most one stack per level. It requires an existing
-tall, level floor and shares `bool_tak4_mezzanine` and the two-platform
-budget. It does not raise roofs, place required quest objectives upstairs,
-span host boundaries or grow a third floor.
+The planner chooses at most one stack per level. `bool_tak4_mezzanine`
+controls the vertical pass. Each upper plate consumes a slot in the legacy
+platform budget; the budget limits extra mezzanines only.
+
+### Repeated storeys and switchbacks
+
+Before adjacent ceilings and sky planes are finalized, one eligible indoor
+ceiling group can request `192 * floors - 48` units of height. Set **Tower
+Floors** in the 4TAK options or `tak4_storeys = 4` under `@4TAK_ui` in a
+batch config. This includes ground. The slider accepts 2–170; the planner
+limits the height to leave 128 units below the map coordinate limit.
+Very tall maps can still hit BSP, entity, performance or NAV3 limits.
+The final pass rechecks occupancy after machinery placement.
+A third floor needs both 2×2 rooms, the 2×4 lower stair approach and six
+more cells alongside the stair for the return flight. Smaller spaces keep
+the two-storey plan where possible.
+
+Each intermediate floor has two openings. The player arrives in the first room,
+crosses the divider into the second and climbs two guarded six-step flights.
+The landing provides a 192-unit clear turn. The return flight runs over
+the lower stair. Its nav chain starts in the previous wing and ends in
+the next entry room. Each plate owns a separate set of room cells at the
+same XY coordinates.
+
+### Elevated crossing and key progression
+
+The planner can replace two adjacent wall segments with a raised stair
+crossing. Both sides must be clear indoor floors in different rooms of the
+same unlocked component. The component search excludes locked, secret and
+teleporter links and does not cross quest boundaries. The two approaches
+meet on a 192-wide landing 96–192 units above the lower floor. A partition
+remains beneath the landing. Navigation checks both ends and each segment.
+This connects adjacent rooms independently of the tower site.
+
+Navigation first records when each node becomes reachable with the original
+keys. One required key may move to a clear upper node reached in the same
+round, before that key is granted. The planner prefers the highest eligible
+floor and the original quest. It retains the original position if no safe
+candidate exists. Navigation then starts with empty inventory and verifies
+progression again, including an independent exit check withholding each key.
+
+### Regression and dedicated-server movement checks
+
+`node tools/genfabs.cjs --storeys-only` regenerates the stair components
+and two 384-unit wall inserts for large interiors. `node tools/gen_4TAK_showcase.cjs`
+then updates the gallery and catalog.
 
 For a single-map run that generated a stack, keep the matching generation
 log and run `node tools/4TAKbrush/check_storeys.js <map> <LOGS.txt>`.
-This samples exported world solids on both floors, across the stair and
-through the doorway, and checks per-room navigation counts. Use q2tool BSP
-for leaks and the engine for actual collision and co-op traversal.
+Append `--floors=N`, `--key` or `--crossing` to require a particular result.
+This samples exported world solids on every floor, across each flight,
+landing and doorway, and checks per-room navigation counts. Use q2tool BSP
+for leaks. For a compiled `Deanship` fixture with the default four floors:
+
+```powershell
+$maps = 'path\to\leakcheck_build\maps'
+node tools/4TAKbrush/check_storeys.js "$maps\4TAK_01.map" 'path\to\LOGS.txt' --floors=4 --key --crossing --route=route.txt
+.\tools\traversal\test.ps1 -Bsp "$maps\4TAK_01.bsp" -Route route.txt
+```
+
+The Windows test requires VS 2022 x64, the matching `4TAK-dll/rerelease`
+headers and an installed `4TAKded.exe`, `baseq2/game_x64.dll` and base
+assets. Override `-GameDir`, `-Headers` or `-VS` as needed. It builds an
+adapter in a temporary copy, loads the BSP in the dedicated server, spawns
+entities and calls the real DLL's `Pmove` with server collision traces. Each
+route starts at its own approach, then walks continuously up and back down
+without jump commands. This tests movement against the spawned scene. It
+does not run combat, collect items, activate triggers or test two clients.
 
 ## Design model
 
@@ -99,8 +157,8 @@ single-area representation; this is a guardrail, not the completed 3D index.
 - Mezzanine plates now consider larger 4x3, 3x4, 4x4 and 2x5/5x2 footprints.
 - Taller, broad plates receive sparse perimeter support posts, helping the
   raised geometry read as a structure instead of a floating slab.
-- The storey graph now gives upper rooms distinct identities. General tower
-  growth, setbacks and atrium openings remain future work.
+- The storey graph now gives upper rooms distinct identities. Setbacks,
+  atrium openings and links between separate towers remain future work.
 
 ### 3. Vertical circulation and elevated connections — existing integration, next increment
 
@@ -151,7 +209,36 @@ single-area representation; this is a guardrail, not the completed 3D index.
 These are generator starting constraints, not proof of runtime fit. BSP
 compilation and in-engine two-player traversal remain required.
 
-## Storey regression results
+## Dedicated-server regression results
+
+All five fixtures passed q2tool BSP leak checks, fixed-solid overlap checks
+and round-trip movement. The key detour walks within five units of the
+exported pickup XY on the expected floor. The crossing has its own start.
+
+| Seed | Floors | Geometry probes | Movement waypoints | Coverage |
+| --- | ---: | ---: | ---: | --- |
+| Deanship | 4 | 286 | 30 | Blue key detour and ROOM_25 ↔ ROOM_30 |
+| Dandruff Foxhole | 4 | 237 | 21 | Stairs and dividers |
+| Highbay | 5 | 326 | 29 | Stairs and dividers; red key checked in export |
+| Freight | 6 | 414 | 41 | Yellow key detour |
+| Freight | 16 | 1294 | 121 | Yellow key detour; 460/460 upper nodes reachable |
+
+The 16-floor run uses sparse navigation with explicit stair landing nodes.
+Both Freight runs flagged a buried infantry spawn outside the tower and an
+avoidable fraction of 0.66. Highbay also reported a layout metric warning.
+
+## Earlier three-storey regression results
+
+`Deanship` (ROOM_8) and `Dandruff Foxhole` (ROOM_33) each generated a
+third floor, passed 149 geometry probes and reached all four upper rooms
+directly. Each stack has 197 nav nodes including stairs and landing.
+`Dandruff Foxhole rEmS`, `Foundry` and `VerticalStageOne` retained two
+storeys and passed 61 probes apiece. `VerticalStageOne` still needed a
+ROOM_54 access pad to reach the upper rooms. All five passed q2tool BSP
+without rerolls, fixed-solid overlaps or sky mismatches. In-engine stair
+and co-op movement remain untested.
+
+## Earlier two-storey regression results
 
 The initial five-seed q2tool BSP sweep passed with zero errors and no
 rerolls. Each map generated two upper rooms, passed 61 exported geometry

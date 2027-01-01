@@ -1,8 +1,8 @@
 # 4TAK prefab library notes
 
 Fabs are Lua manifest definitions backed by editable Valve 220 `.map` source
-geometry. The current library has **332 selectable definitions** resolving to
-**257 source maps**. The static gallery and exact manifest-to-map index are in
+geometry. The current library has **336 manifest definitions** resolving to
+**261 source maps**. The static gallery and exact manifest-to-map index are in
 [`../showcase/README.md`](../showcase/README.md) and `../showcase/catalog.csv`.
 For current generator/machinery status, see [`../../../4TAK.md`](../../../4TAK.md).
 This file is a concise authoring and status note.

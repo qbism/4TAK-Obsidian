@@ -616,6 +616,8 @@ local function unlocked_components(LEVEL)
   return comp
 end
 
+TAK4_FACILITY.unlocked_components = unlocked_components
+
 local function plan_one_route(LEVEL, SEEDS, comp, opts)
   local function seed_at(sx, sy)
     local c = SEEDS[sx]

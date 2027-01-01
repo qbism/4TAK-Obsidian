@@ -3,7 +3,7 @@
 // design notes in commit history; this is the Node port of that script.
 const fs = require('fs')
 const path = require('path')
-const ROOT = 'C:\\Users\\PC\\Documents\\4TAK Obsidian\\4TAK-Obsidian\\games\\4TAK\\fabs'
+const ROOT = path.resolve(__dirname, '../games/4TAK/fabs')
 
 function faces(x, y, z, X, Y, Z, tex) {
   const a = [x, y, z], b = [X, y, z], c = [x, Y, z], d = [X, Y, z]
@@ -82,6 +82,49 @@ const FLAT = 'e1u1/flat1_2', ALARM = 'e1u1/alarm1', BASLT = 'e1u1/baselt_2'
 const COMP = 'e1u1/comp1_1', PIPE = 'e1u1/pipe1_2'
 const LBUTT = 'e1u1/lbutt5_3', DARK = 'e3u1/darkmet1_1', DARK2 = 'e3u1/darkmet1_2'
 const COMP7 = 'e2u1/comp7_1', COMPU = 'e2u1/compu1_2', BASIC = 'e2u1/basic1_8'
+
+// Rigid switchback components. The 16-unit guards sit outside the 192
+// clear route. Keep these out of the ordinary ground stair lottery.
+function storeyPart(name, boxes) {
+  writeFab('architecture', name, boxes, [])
+  writeLua('architecture', name, luaDef(`TAK4_${name}`, [
+    fFile('architecture', name),
+    'kind = "architecture", where = "seeds", prob = 100,',
+    'x_fit = "stretch", y_fit = "stretch", z_fit = "stretch", world_uv = true,'
+  ]))
+}
+const flight = []
+for (let i = 0; i < 6; i++) {
+  const y = i*24, z = i*16
+  flight.push([16,y,z,208,y+24,z+32,METAL4])
+  for (const x of [0,208]) flight.push([x,y,z,x+16,y+24,z+64,SUP3])
+}
+storeyPart('Storey_Flight96', flight)
+storeyPart('Storey_Turn192', [
+  [0,0,0,480,208,32,METAL4],
+  [0,0,32,16,192,64,SUP3], [464,0,32,480,192,64,SUP3],
+  // The centre guard nests between the flights, outside the clear turn.
+  [0,192,32,480,208,64,SUP3], [224,-16,0,256,0,64,SUP3]
+])
+// Double-height wall inserts: three solids per bay, +Y into the room.
+function tallBay(name, feature, boxes) {
+  writeFab('architecture', name, boxes, [])
+  writeLua('architecture', name, luaDef(`TAK4_${name}`, [
+    fFile('architecture', name),
+    'kind = "architecture", where = "edge", bay = true, env = "building",',
+    `feature = "${feature}", height = 384, min_wall_run = 512, mount = 0, prob = 180, max_per_room = 2,`,
+    '["tex_e1u1/support1_1"] = "?trim", ["flat_e1u1/support1_1"] = "?trim",',
+    '["tex_e1u1/metal1_1"] = "?panel", ["flat_e1u1/metal1_1"] = "?panel",',
+    '["tex_e1u1/baselt_2"] = "?lamp",'
+  ]))
+}
+tallBay('HighBay_Rib', 'frame', [
+  [0,0,0,24,8,384,SUP], [104,0,0,128,8,384,SUP], [24,0,176,104,8,208,METAL]
+])
+tallBay('HighBay_Light', 'light', [
+  [0,0,0,128,4,384,METAL], [16,4,32,32,8,352,BASLT], [96,4,32,112,8,352,BASLT]
+])
+if (process.argv.includes('--storeys-only')) process.exit(0)
 const CRUSH = 'e2u1/crush1_1', BOX1 = 'e1u1/box1_1', BOX3 = 'e1u1/box3_1'
 const TRIGGER_TEX = 'e1u1/trigger'
 

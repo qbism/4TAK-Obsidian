@@ -1511,6 +1511,7 @@ function Room_make_windows(LEVEL, A1, A2, SEEDS)
 
   local function is_possible_at_seed(S, dir)
     if not S then return false end
+    if S.tak4_crossing and S.tak4_crossing[dir] then return false end
 
     if S.area ~= A1 then return false end
 
@@ -4184,6 +4185,7 @@ function Room_floor_ceil_heights(LEVEL, SEEDS)
     group_ceilings(R)
 
     ceiling_group_heights(R)
+    if GAME.format == "4TAK" then Mezzanine_plan_height(LEVEL,SEEDS,R) end
 
     for _, A in pairs(R.areas) do
       if A.mode ~= "floor" then goto skip end
@@ -4903,6 +4905,7 @@ function Room_build_all(LEVEL, SEEDS)
   -- the vertical occupancy of both floors on the shared seeds.
   if GAME.format == "4TAK" then
     TAK4_DIAG.with_source("mezzanine", function() Mezzanine_build_all(LEVEL, SEEDS) end)
+    TAK4_DIAG.with_source("upper_crossing", function() TAK4_STOREYS.cross(LEVEL, SEEDS) end)
   else
     Mezzanine_build_all(LEVEL, SEEDS)
   end

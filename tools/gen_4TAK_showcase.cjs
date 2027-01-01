@@ -367,6 +367,8 @@ function csvCell(value) {
 function main() {
   const manifests = listFiles(fabRoot).filter((file) => file.endsWith(".lua"));
   const manifestDefinitions = resolveDefinitions(manifests.flatMap(parseManifest));
+  // Keep existing plaque numbers stable and display the vertical kit together.
+  const vertical = def => /^TAK4_(HighBay|Storey)_/.test(def.name);
   const definitions = [...manifestDefinitions, {
     name: "TAK4_Generated_Freight_Elevator",
     category: "machinery",
@@ -376,7 +378,8 @@ function main() {
     extra: true,
   }]
     .sort((a, b) =>
-      a.category < b.category ? -1
+      vertical(a) !== vertical(b) ? Number(vertical(a)) - Number(vertical(b))
+        : a.category < b.category ? -1
         : a.category > b.category ? 1
           : a.name < b.name ? -1
             : a.name > b.name ? 1
@@ -440,7 +443,9 @@ function main() {
     const slotX = BORDER + (index % columns) * CELL;
     const slotY = BORDER + Math.floor(index / columns) * CELL;
     const { entities, bounds, repaired } = sourceMaps.get(def.file);
-    if (bounds.size[0] > CELL - 64 || bounds.size[1] > CELL - 64) {
+    // Wide landings use 16 units of side clearance. Keep the larger
+    // front and rear margins for the numbered plaques.
+    if (bounds.size[0] > CELL - 32 || bounds.size[1] > CELL - 64) {
       throw new Error(`${def.name} does not fit its ${CELL}-unit bay (${bounds.size.join("x")})`);
     }
     const dx = slotX + (CELL - bounds.size[0]) / 2 - bounds.min[0];

@@ -3,7 +3,7 @@
 `4TAK_prefab_gallery.map` is a fixed, walkable showcase of the prefab library.
 The numbered plaques correspond to `catalog.csv`, which lists the prefab
 definition, manifest (or machinery source), resolved source map, and gallery
-bay for all **332** selectable definitions plus the current generated freight
+bay for all **336** manifest definitions plus the current generated freight
 elevator reference.
 
 ## Layout
@@ -21,7 +21,11 @@ elevator reference.
 
 ## What this gallery does—and does not—show
 
-The 332 manifest definitions resolve to 257 checked-in source maps. The
+Bays 334 and 335 show the double-height light panel and ribbed wall support.
+Bays 336 and 337 show one 96-unit stair flight and the guarded turning
+landing. Generated switchbacks use two flights with the landing between them.
+
+The 336 manifest definitions resolve to 261 source maps. The
 additional freight bay uses `architecture/freight.map`, the source reference
 for the parametrically assembled elevator. Manifest aliases that inherit a
 map receive their own numbered bay, but show the same underlying source

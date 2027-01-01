@@ -332,3 +332,7 @@ id,prefab,category,manifest,source_map,geometry_from,bay_xy_cell,notes
 "331","TAK4_Window_Tall","window","window/4TAK_window_tall.lua","window/4TAK_window_tall.map","TAK4_Window_Tall","5376,8448,512","direct source geometry"
 "332","TAK4_Window_Tallglass","window","window/4TAK_tallglass.lua","window/4TAK_tallglass.map","TAK4_Window_Tallglass","5888,8448,512","direct source geometry"
 "333","TAK4_Window_Wide","window","window/4TAK_wide.lua","window/4TAK_wide.map","TAK4_Window_Wide","6400,8448,512","direct source geometry"
+"334","TAK4_HighBay_Light","architecture","architecture/4TAK_HighBay_Light.lua","architecture/4TAK_HighBay_Light.map","TAK4_HighBay_Light","6912,8448,512","direct source geometry"
+"335","TAK4_HighBay_Rib","architecture","architecture/4TAK_HighBay_Rib.lua","architecture/4TAK_HighBay_Rib.map","TAK4_HighBay_Rib","7424,8448,512","direct source geometry"
+"336","TAK4_Storey_Flight96","architecture","architecture/4TAK_Storey_Flight96.lua","architecture/4TAK_Storey_Flight96.map","TAK4_Storey_Flight96","7936,8448,512","direct source geometry"
+"337","TAK4_Storey_Turn192","architecture","architecture/4TAK_Storey_Turn192.lua","architecture/4TAK_Storey_Turn192.map","TAK4_Storey_Turn192","8448,8448,512","direct source geometry"

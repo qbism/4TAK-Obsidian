@@ -81,6 +81,17 @@ OB_MODULES["4TAK_ui"] =
   options =
   {
     {
+      name = "tak4_storeys",
+      label = _("Tower Floors"),
+      valuator = "slider",
+      min = 2,
+      max = 170,
+      increment = 1,
+      default = 4,
+      tooltip = _("Requested floors including ground. Requires space for stairs and landings. The map height and engine limits still apply."),
+    },
+
+    {
       name = "tak4_liquid_depth",
       label = _("Liquid Depth"),
       valuator = "slider",

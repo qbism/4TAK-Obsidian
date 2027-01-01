@@ -99,12 +99,12 @@ local function mez_area_seed_map(A)
 end
 
 
-local function mez_seed_usable(S)
+local function mez_seed_usable(S,overhead)
   if not S or S.is_dead then return false end
   if S.diagonal or S.top then return false end
 
   -- never cover a doorway / must-walk connection seed
-  if S.must_walk then return false end
+  if S.must_walk and not overhead then return false end
 
   for _, E in pairs(S.edge or {}) do
     if E.conn then return false end
@@ -128,6 +128,25 @@ local function mez_seed_usable(S)
   end
 
   return true
+end
+
+-- Request height before adjoining ceilings, doors and sky planes are
+-- finalized. Only one room per map may request the additional clearance.
+function Mezzanine_plan_height(LEVEL,SEEDS,R)
+  if LEVEL.tak4_tower_area or not Mezzanine_is_enabled() or
+     not Mezzanine_room_is_eligible(R) or R.is_start or R.is_exit then return end
+  for _,A in ipairs(R.areas) do
+    if A.mode=="floor" and A.floor_h and A.ceil_group and A.ceil_group.h
+       and not A.peer and #A.seeds>=22 then
+      local top = math.max(A.ceil_group.h,A.floor_h+TAK4_STOREYS.height(A.floor_h))
+      local plan = TAK4_STOREYS.find(SEEDS,A,mez_seed_usable,top)
+      if plan and plan.turn then
+        A.ceil_group.h = top
+        LEVEL.tak4_tower_area = A
+        return
+      end
+    end
+  end
 end
 
 
@@ -661,7 +680,7 @@ function Mezzanine_build(LEVEL, SEEDS, R, info)
   for sy = info.ry1, info.ry2 do
     local S = SEEDS[sx][sy]
 
-    local lower_z1 = S.floor_h or A.floor_h
+    local lower_z1 = info.previous and zb or S.floor_h or A.floor_h
 
     if not S:z_span_free(lower_z1, info.top) then
       gui.printf("MEZZANINE: no room to stack on seed (%d,%d): %s\n",
@@ -849,7 +868,9 @@ function Mezzanine_build(LEVEL, SEEDS, R, info)
 
   for _,dir in ipairs(MEZ.stair_dirs) do
     for S in pairs(info.exits[dir]) do S.must_walk = true end
-    mez_emit_stairs(LEVEL, base, x1, y1, x2, y2, dir, step_mat, floor_mat, rise, info.center)
+    if not info.previous then
+      mez_emit_stairs(LEVEL, base, x1, y1, x2, y2, dir, step_mat, floor_mat, rise, info.center)
+    end
   end
   if info.second then
     gui.printf("4TAK upper route: %s in %s stairs %d and %d\n",MEZ.name,R.name,info.dir,info.second)
@@ -987,6 +1008,14 @@ function Mezzanine_place_gameplay_all(LEVEL)
 
       if not on_slab(x, y, margin) then return false end
       if MEZ.connector and not TAK4_STOREYS.clear(MEZ,x,y,radius) then return false end
+      if MEZ.connector then
+        -- Keep the stair approaches and the route across the divider
+        -- clear even while the upper encounter is standing still.
+        local along_x = MEZ.stair_dir==2 or MEZ.stair_dir==8
+        local u = along_x and x-MEZ.x1 or y-MEZ.y1
+        local v = along_x and y-MEZ.y1 or x-MEZ.x1
+        if math.abs(u%256-128)<radius+32 or math.abs(v-128)<radius+32 then return false end
+      end
 
       local off = math.max(0, radius - 8)
       local probes =
@@ -1017,6 +1046,7 @@ function Mezzanine_place_gameplay_all(LEVEL)
     end
 
     local used = {}
+    MEZ.occupants = used
 
     local function far_from_used(x, y, min_dist)
       for _, u in pairs(used) do
@@ -1204,9 +1234,9 @@ function Mezzanine_build_all(LEVEL, SEEDS)
     end
   end
   if best and TAK4_DIAG.with_source("storey:"..host.name, function()
-    return Mezzanine_build(LEVEL,SEEDS,host,best)
+    return TAK4_STOREYS.construct(LEVEL,SEEDS,host,best)
   end) then
-    built = 1
+    built = best.floors-1
   else
     host = nil
   end

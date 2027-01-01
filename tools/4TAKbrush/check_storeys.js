@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const {ents, plane, dot} = require('./parse');
-const log = fs.readFileSync(process.argv[3], 'utf8');
+const log = fs.readFileSync(process.argv[3], 'utf8').split('RETRYING MAP').at(-1);
 const plans = [...log.matchAll(/4TAK storeys: (.+?) grid=128x128x192 xy=(-?\d+),(-?\d+)\.\.(-?\d+),(-?\d+) floors=(-?\d+)\/(-?\d+) clear=(\d+)\/(\d+) stair=(\d+)/g)];
 assert(plans.length, 'No storey generated');
 const world = ents.find(e => e.keys.classname === 'worldspawn');
@@ -16,8 +16,24 @@ function walk(x,y,z) {
     assert(!solid([x,y,z+h]), `blocked at ${x},${y},${z+h}`);
   probes++;
 }
-// A reroll may leave older plans in the log. One stack per level.
-const [,path,...values] = plans.at(-1);
+// A reroll may leave older stacks in the log. Retain the last ground
+// connection and all subsequent flights in that stack.
+const first = plans.findLastIndex(p => p[1].startsWith('ROOM_'));
+assert(first >= 0, 'missing ground stair');
+const stack = plans.slice(first);
+if (process.argv.includes('--three')) assert(stack.length>=2,'expected a third floor');
+const count = process.argv.find(v=>v.startsWith('--floors='));
+if (count) assert.equal(stack.length+1,Number(count.split('=')[1]));
+for (let i=1;i<stack.length;i++) {
+  const lower=stack[i-1],upper=stack[i];
+  assert.deepEqual(upper.slice(2,6),lower.slice(2,6),'misaligned floor plates');
+  assert.equal(upper[6],lower[7],'incorrect return flight elevation');
+  assert.equal(upper[10],lower[10],'misaligned stair directions');
+  assert.equal(upper[1].split(' -> ')[0],lower[1].split(' -> ').at(-1),'wrong departure room');
+}
+function checkPlate([,path,...values],index) {
+const returning = index > 0;
+const middle = index+1 < stack.length;
 const [x,y,X,Y,base,upper,below,above,dir] = values.map(Number);
 assert.equal(upper-base,192);
 assert.equal(below,144);
@@ -35,7 +51,13 @@ const point = (u,d) => horizontal ? [u,edge+sign*d] : [edge+sign*d,u];
 const centers = [];
 for (let u=(horizontal?x:y)+128;u<(horizontal?X:Y);u+=256)
   if (!solid([...point(u,-8),upper+48])) centers.push(u);
-assert.equal(centers.length,1,'expected one stair entrance');
+assert.equal(centers.length,middle ? 2 : 1,'unexpected stair openings');
+if (middle) {
+  // Only the lower flight has a tread at the middle floor height.
+  const arrival = centers.find(u => !solid([...point(u,12),upper+8]));
+  assert(arrival !== undefined,'missing lower flight');
+  centers[0] = arrival;
+}
 if (X-x===512 || Y-y===512) {
   for (const off of [-104,104]) {
     const cx=(x+X)/2, cy=(y+Y)/2;
@@ -46,8 +68,22 @@ if (X-x===512 || Y-y===512) {
 for (const offset of [-95,0,95]) {
   const u = centers[0]+offset;
   walk(...point(u,-8),upper);
-  for (let i=0;i<12;i++) walk(...point(u,12+i*24),upper-i*16);
-  walk(...point(u,384),base);
+  if (returning) {
+    const departure = (horizontal?x+X:y+Y)-centers[0];
+    walk(...point(departure+offset,-8),base);
+    for (let i=0;i<6;i++) {
+      walk(...point(departure+offset,12+i*24),base+16*(i+1));
+      walk(...point(u,12+i*24),upper-i*16);
+    }
+    for (const d of [145,240,335]) {
+      walk(...point(u,d),base+96);
+      walk(...point(departure+offset,d),base+96);
+      walk(...point((departure+centers[0])/2,d),base+96);
+    }
+  } else {
+    for (let i=0;i<12;i++) walk(...point(u,12+i*24),upper-i*16);
+    walk(...point(u,384),base);
+  }
   if (X-x===512 || Y-y===512) {
     const cx=(x+X)/2, cy=(y+Y)/2;
     walk(cx+(horizontal?0:offset),cy+(horizontal?offset:0),upper);
@@ -58,4 +94,69 @@ for (const name of path.split(' -> ').slice(1)) {
   assert(nav && Number(nav[4])>0 && nav[3]===nav[4], `unreachable ${name}`);
   console.log(nav[0]);
 }
-console.log(`${path}: ${probes} floor and headroom probes passed`);
+console.log(path);
+return {point,center:centers[0],other:(horizontal?x+X:y+Y)-centers[0],upper,base};
+}
+const plates=stack.map(checkPlate);
+const route=[];
+for (const [i,{point,center,other,upper,base}] of plates.entries()) {
+  if (!i) route.push([...point(center,384),base]);
+  else {
+    route.push([...point(other,240),base+96]);
+    route.push([...point(center,240),base+96]);
+  }
+  route.push([...point(center,-128),upper]);
+  if (stack[i][1].split(' -> ').length===3) route.push([...point(other,-128),upper]);
+}
+const lastLog=log.slice(plans.at(-1).index);
+const key=lastLog.match(/4TAK upstairs key: (\S+) (\S+) xyz=(-?\d+),(-?\d+),(-?\d+)/);
+if (key) {
+  const matches=ents.filter(e=>e.keys.classname===key[1]);
+  assert.equal(matches.length,1,'duplicate or missing upstairs key');
+  assert.deepEqual(matches[0].keys.origin.split(' ').map(Number),key.slice(3).map(Number));
+  const z=Number(key[5])-16;
+  const target=[Number(key[3]),Number(key[4]),z];
+  const plate=plates.findIndex(p=>p.upper===z);
+  assert(plate>=0,'key is not on an upper floor');
+  const rooms=stack[plate][1].split(' -> ').slice(1);
+  const room=rooms.indexOf(key[2]);
+  assert(room>=0,'key room is on the wrong floor');
+  const index=route.findIndex(p=>p[2]===z)+room;
+  assert.equal(route[index][2],z);
+  walk(...target);
+  // Detour from the room centre and rejoin the same walking line.
+  route.splice(index+1,0,target,route[index]);
+  console.log(key[0]);
+}
+if (process.argv.includes('--key')) assert(key,'expected an upstairs key');
+const crossing=log.match(/4TAK crossing: (\S+) -> (\S+) xy=(-?\d+),(-?\d+) dir=(\d+) floors=(-?\d+)\/(-?\d+)\/(-?\d+)/);
+if (process.argv.includes('--crossing')) assert(crossing,'expected a cross-room route');
+const crossingRoute=[];
+if (crossing) {
+  const [x,y,dir,a,top,b]=crossing.slice(3).map(Number);
+  assert.notEqual(crossing[1],crossing[2]);
+  assert(/NAV: elevated crossing links=\d+ valid=true/.test(log));
+  const point=(d,u)=>dir===6?[x+d,y+u]:[x+u,y+d];
+  for (const sign of [-1,1]) {
+    const base=sign===1?b:a, steps=(top-base)/16;
+    const foot=sign*(96+steps*24+32);
+    for (const offset of [-95,0,95]) {
+      walk(...point(foot,offset),base);
+      walk(...point(sign*48,offset),top);
+      for(let i=0;i<steps;i++) walk(...point(sign*(108+24*i),offset),top-i*16);
+    }
+    crossingRoute.push([...point(foot,0),base]);
+  }
+  crossingRoute.splice(1,0,[x,y,top]);
+  console.log(crossing[0]);
+}
+const output=process.argv.find(v=>v.startsWith('--route='));
+if (output) {
+  const lines=[];
+  for (const path of [route,crossingRoute]) {
+    const points=path.concat(path.slice(0,-1).reverse());
+    lines.push(...points.map((p,i)=>(i?'W ':'S ')+p.join(' ')));
+  }
+  fs.writeFileSync(output.slice(8),lines.join('\n')+'\n');
+}
+console.log(`${probes} floor and headroom probes passed`);

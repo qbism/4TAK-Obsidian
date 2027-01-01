@@ -984,6 +984,9 @@ function NavTAK4_build(LEVEL)
       local z = MEZ.floor_h
 
       local step   = ((LEVEL.map_W * LEVEL.map_H) <= 4096) and 32 or 64
+      -- Keep a node per cell and all tread nodes in deep stacks. Dense
+      -- lateral grids alone can otherwise overflow NAV3's signed link IDs.
+      if MEZ.connector and #LEVEL.mezzanines>12 then step=128 end
       local margin = MEZZANINE.rail_thick + 16 + 8
 
       local grid = {}
@@ -1039,6 +1042,19 @@ function NavTAK4_build(LEVEL)
         { MEZ.x1 + margin, MEZ.y1 + margin }, { MEZ.x2 - margin, MEZ.y1 + margin },
         { MEZ.x1 + margin, MEZ.y2 - margin }, { MEZ.x2 - margin, MEZ.y2 - margin },
       }
+      if MEZ.connector and step==128 then
+        -- Cell centres are 64 units off the stair axis. Provide an
+        -- explicit landing inside each opening on sparse nav grids.
+        local dir = MEZ.connector.dir
+        local dx,dy = geom.delta(dir)
+        for _,room in ipairs({MEZ.entry,MEZ.door and MEZ.door.to}) do
+          local x,y = 0,0
+          for _,cell in ipairs(room.cells) do
+            x,y = x+cell.seed.mid_x,y+cell.seed.mid_y
+          end
+          table.insert(corner_pts,{x/#room.cells+dx*80,y/#room.cells+dy*80})
+        end
+      end
       if MEZ.open_x1 then
         corner_pts[#corner_pts + 1] = { MEZ.open_x1 - margin, MEZ.open_y1 - margin }
         corner_pts[#corner_pts + 1] = { MEZ.open_x2 + margin, MEZ.open_y1 - margin }
@@ -1117,7 +1133,8 @@ function NavTAK4_build(LEVEL)
       -- staircase step nodes
       for _,dir in ipairs(MEZ.stair_dirs) do
       local stair_nodes = {}
-      local steps = MEZ.stair_steps or 0
+      local path = MEZ.connector and MEZ.connector.path
+      local steps = path and #path or MEZ.stair_steps or 0
       local tread = MEZZANINE.step_tread
 
       local edge, center
@@ -1138,6 +1155,7 @@ function NavTAK4_build(LEVEL)
         else x, y = center, edge + d end
 
         local zz = MEZ.base_h + i * MEZZANINE.step_rise
+        if path then x,y,zz = path[i].x,path[i].y,path[i].z end
 
         local id = add_node(x, y, zz, R, A, 0,
                             string.format("st%d:%d:%d", MEZ.id, dir, i), true)
@@ -1148,7 +1166,9 @@ function NavTAK4_build(LEVEL)
       end
 
       for i = 1, steps - 1 do
-        add_link(stair_nodes[i], stair_nodes[i + 1], LINK_WALK, 0)
+        if not path or link_ok(stair_nodes[i],stair_nodes[i+1]) then
+          add_link(stair_nodes[i], stair_nodes[i + 1], LINK_WALK, 0)
+        end
       end
 
       -- top of the stairs joins the upper ring (nearest link that is
@@ -1184,7 +1204,26 @@ function NavTAK4_build(LEVEL)
 
       -- foot of the stairs joins the lower floor graph, preferring the
       -- room's main walkable component over a stranded island
-      if steps > 0 then
+      if path then
+        -- A return flight starts in the previous wing. Ground nodes
+        -- may share its XY coordinates but cannot serve as its landing.
+        local foot = nodes[stair_nodes[1]]
+        local best, distance
+        for id in pairs(mezz_nodes) do
+          local M = nodes[id]
+          if M.storey == MEZ.connector.from then
+            local d = (M.x-foot.x)^2 + (M.y-foot.y)^2
+            if d <= 96^2 and (not best or d<distance or (d==distance and id<best))
+               and link_ok(stair_nodes[1],id) then best,distance=id,d end
+          end
+        end
+        if best then
+          MEZ.connector.bottom_node = best
+          add_link(best,stair_nodes[1],LINK_WALK,0)
+        else
+          nav_diag.botfail = nav_diag.botfail+1
+        end
+      elseif steps > 0 then
         local bottom = stair_nodes[1]
         local N = nodes[bottom]
 
@@ -1413,16 +1452,45 @@ function NavTAK4_build(LEVEL)
     add_link(P.a, P.b, P.kind, P.flags)
   end
 
-  local num_nodes = 0
-  for _ in pairs(nodes) do num_nodes = num_nodes + 1 end
-
-  local num_links = 0
-  for _, list in pairs(edges) do num_links = num_links + #list end
-  num_links = num_links / 2
-
-  gui.printf("NAV: %d nodes, %d links on %d unit grid\n", num_nodes, num_links, cell)
-
   ----------------------------------------------------------------
+  -- Project both flights independently, then connect across the portal.
+  -- Do not count a decorative or obstructed crossing as a shortcut.
+  local crossing = LEVEL.tak4_crossing
+  if crossing then
+    local route = {}
+    local valid = true
+    for i,side in ipairs(crossing.sides) do
+      local R = side.area.room
+      local ids = {}
+      for j,P in ipairs(side.path) do
+        local id = add_node(P.x,P.y,P.z,R,side.area,0,"cross:"..i..":"..j,true)
+        if not stand_ok(P.x,P.y,P.z) then valid=false end
+        ids[j]=id
+      end
+      local foot = nodes[ids[#ids]]
+      local best,dist
+      for _,id in ipairs(nodes_by_room[R] or {}) do
+        local M = nodes[id]
+        local d = (M.x-foot.x)^2+(M.y-foot.y)^2
+        if math.abs(M.z-foot.z)<=16 and d<=128^2 and (not dist or d<dist)
+           and link_ok(ids[#ids],id) then best,dist=id,d end
+      end
+      if best then table.insert(ids,best) else valid=false end
+      for _,id in ipairs(ids) do table.insert(route,i==1 and 1 or #route+1,id) end
+    end
+    for i=2,#route do
+      if not link_ok(route[i-1],route[i]) then valid=false end
+    end
+    if valid then
+      for i=2,#route do add_link(route[i-1],route[i],LINK_WALK,0) end
+      crossing.route=route
+    end
+    gui.printf("NAV: elevated crossing links=%d valid=%s\n",#route-1,tostring(valid))
+  end
+
+  local num_nodes = table.size(nodes)
+  gui.printf("NAV: %d nodes, %d links on %d unit grid\n", num_nodes, link_total/2, cell)
+
   -- reachability simulation (keys open doors)
   ----------------------------------------------------------------
 
@@ -1452,12 +1520,13 @@ function NavTAK4_build(LEVEL)
   end
   local have_key = {}
 
-  local function flood_from_start(report, withheld)
+  local function flood_from_start(report, withheld, tiers)
     local inventory = withheld and {} or have_key
     local seen
 
     -- keys found during the flood open doors encountered earlier, so
     -- re-run until no new key turns up
+    local tier = 0
     while true do
       local keys_before = table.size(inventory)
 
@@ -1491,6 +1560,10 @@ function NavTAK4_build(LEVEL)
       end
 
       -- Finish the entire closed-gate flood before spending any new keys.
+      if tiers then
+        for _,id in ipairs(queue) do tiers[id] = tiers[id] or tier end
+        tier = tier+1
+      end
       if report then
         gui.printf("NAV progression: %d keys, %d nodes, exit goal %s\n", keys_before,
           #queue, not exit_node and "unmapped" or (seen[exit_node] and "reachable" or "blocked"))
@@ -1498,7 +1571,7 @@ function NavTAK4_build(LEVEL)
       for _, id in ipairs(queue) do
         for _, k in ipairs(key_nodes[id] or {}) do
           if report and not inventory[k] then
-            gui.printf("NAV progression: found %s in %s\n",k,nodes[id].room.name)
+            gui.printf("NAV progression: found %s in %s\n",k,(nodes[id].storey or nodes[id].room).name)
           end
           if k ~= withheld then inventory[k] = true end
         end
@@ -1509,6 +1582,12 @@ function NavTAK4_build(LEVEL)
     return seen
   end
 
+  if LEVEL.storeys then
+    local tiers = {}
+    flood_from_start(false,nil,tiers)
+    have_key = {}
+    TAK4_STOREYS.place_key(LEVEL,nodes,mezz_nodes,tiers,key_nodes,required,nearest_node)
+  end
   local seen = flood_from_start(true)
 
   local reached_exit = false
@@ -1747,6 +1826,9 @@ function NavTAK4_build(LEVEL)
   -- Verify the final route with each lock's key withheld independently.
   -- Checking only the initial flood misses shortcuts that need another key.
   local issues, key_list = {}, {}
+  if crossing and (not crossing.route or not seen[crossing.route[1]]) then
+    table.insert(issues,"inaccessible elevated crossing")
+  end
   -- Probe the two standing lanes after all geometry has been emitted.
   -- Keep the static completion test independent of the callable platform.
   local F = LEVEL.freight

@@ -53,6 +53,7 @@ local function pick_bay(LEVEL, area, w, index, space, previous)
   for _,part in ipairs(bay_catalog(LEVEL)) do
     local def = part.def
     if part.cost <= budget and part.width <= space and
+       w.u2-w.u1 >= (def.min_wall_run or 0) and
        math.max(def.height or 0, part.height) <= w.z2-w.z1 and
        (not def.env or def.env == (exterior and "outdoor" or "building")) then
       local weight = def.use_prob

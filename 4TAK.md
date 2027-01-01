@@ -62,6 +62,20 @@ Keep those structural templates as a single slab or two full-footprint
 layers respectively. The cell fitter replaces the XY outline of each layer.
 Entity triggers, placement probes and the procedural planner remain scripted.
 
+`node tools/genfabs.cjs --storeys-only` regenerates the four vertical kit
+components and their Lua definitions. `HighBay_Rib` and `HighBay_Light`
+fit indoor wall runs at least 512 long and 384 high. Each occupies a
+128-wide bay with 8 units of relief. `Storey_Flight96` and `Storey_Turn192`
+form the guarded return stair. Inspect them in gallery bays 334 through 337.
+
+**Tower Floors** (`tak4_storeys` in `@4TAK_ui`) requests the floor count
+including ground. The default is four. Each additional floor uses 192 units.
+The planner checks the site, headroom and map height before stacking. A
+required key can move upstairs when its original location and the upper
+room first become reachable at the same stage of progression. A separate
+raised crossing can join two adjacent rooms in an unlocked quest region.
+See [vertical layout and traversal tests](docs/4TAK-vertical-design.md).
+
 The kit borrows the template, fitting and environment conventions of the
 Doom beamed inset, fan and computer wall sets. The assets here are native
 4TAK maps. To add a wall insert:
@@ -443,12 +457,9 @@ share one map. It also provides built-in coop monster health scaling and
 - Keyed doors are wired at the fab level; full quest-lock assignment and
   return paths still need verification.
 - Trains, rotating/complex doors, crushers and boss arenas are TODO.
-- Vertical layout: `scripts/storeys_4TAK.lua` can grow one or two connected
-  rooms on a second storey with 128×128×192 cells. The planner shares the
-  mezzanine enable switch, construction budget and stair renderer. The base
-  quest graph still uses `S.area`; upper rooms are optional destinations
-  inside a single host area. See `docs/4TAK-vertical-design.md` for limits
-  and the exported-map check.
+- Vertical layout currently supports one tower and one elevated crossing
+  per map. The main quest graph still uses the base rooms. Upper levels can
+  host a required key; switches and exits remain in the base layout.
 - Hub support is a single loop (4TAK_01 -> ... -> 4TAK_07 -> 4TAK_01). Branching
   hubs with cross-level triggers are not built yet.
 - Monster navigation uses engine-side 4TAK nav plus `point_combat` hints; the

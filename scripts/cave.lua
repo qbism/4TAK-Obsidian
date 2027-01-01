@@ -4002,6 +4002,67 @@ function Cave_build_a_park(LEVEL, R, entry_h, SEEDS)
     end
   end
 
+  -- A shallow-looking pool becomes a deep liquid brush in 4TAK. Keep
+  -- doors, objectives and stair approaches connected on each terrace.
+  -- Undo only the proposed obstructions on the cheapest connecting paths.
+  local function protect_park_routes()
+    if GAME.format ~= "4TAK" then return end
+    local terminals = {}
+    local function require_floor(B)
+      if not B or B.floor_id == "stair" then return end
+      local id = B.floor_id or 0
+      terminals[id] = terminals[id] or {}
+      table.add_unique(terminals[id], B)
+    end
+    for _,WC in ipairs(area.walk_rects) do
+      if WC.kind ~= "decor" then
+        require_floor(blob_map.regions[blob_map[WC.cx1][WC.cy1]])
+      end
+    end
+    for _,B in pairs(blob_map.regions) do
+      if B.stair_info then
+        require_floor(B.stair_info.src)
+        require_floor(B.stair_info.dest)
+      end
+    end
+
+    local cleared = 0
+    for _,targets in pairs(terminals) do
+      local start = targets[1]
+      local cost,prev,queue = {[start]=0},{},{start}
+      local queued = {[start]=true}
+      for i,B in ipairs(queue) do
+        queued[B] = nil
+        for _,N in ipairs(B.neighbors) do
+          if N.floor_id == start.floor_id then
+            local d = cost[B]+1
+            if N.is_pool or N.is_tower then d = d + N.size*16 end
+            if not cost[N] or d < cost[N] then
+              cost[N],prev[N] = d,B
+              if not queued[N] then
+                table.insert(queue,N)
+                queued[N] = true
+              end
+            end
+          end
+        end
+      end
+      local kept = {}
+      for _,B in ipairs(targets) do
+        while B and not kept[B] do
+          kept[B] = true
+          if B.is_pool or B.is_tower then cleared = cleared+1 end
+          if B.is_tower then B.prelim_h = B.prelim_h-64 end
+          B.is_tower,B.is_pool = nil,nil
+          B = prev[B]
+        end
+      end
+    end
+    if cleared > 0 then
+      gui.printf("4TAK park: %s kept %d terrain regions clear for walking\n",R.name,cleared)
+    end
+  end
+
 
   local function can_make_pool(B)
     if B.floor_id == "stair" then return false end
@@ -4035,8 +4096,10 @@ function Cave_build_a_park(LEVEL, R, entry_h, SEEDS)
        all_prob =  all_prob / 4
     end
 
-    if not LEVEL.liquid then return end
-    if not rand.odds(room_prob) then return end
+    if not LEVEL.liquid or not rand.odds(room_prob) then
+      protect_park_routes()
+      return
+    end
 
     if rand.odds(all_prob) then
       prob = 95
@@ -4056,6 +4119,7 @@ function Cave_build_a_park(LEVEL, R, entry_h, SEEDS)
       end
     end
 
+    protect_park_routes()
     for _,B in pairs(blob_map.regions) do
       if B.is_pool then
         hill_make_a_pool(B)

@@ -581,6 +581,8 @@ bridgeFab('short', { length: 128 })
 // ---------------------------------------------------------------- cages
 function cageFab(name, o = {}) {
   const { w = 128, d = 128, h = 128, z0 = 0, shelf = false, point = false } = o
+  // Corner posts, roof rails and the two y-facing mid rails leave both
+  // x-facing ends open. Those two exits let caged monsters leave to fight.
   const boxes = []
   for (const [cx, cy] of [[0, 0], [w - 16, 0], [0, d - 16], [w - 16, d - 16]])
     boxes.push([cx, cy, z0, cx + 16, cy + 16, z0 + h, SUP])

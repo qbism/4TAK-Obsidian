@@ -84,6 +84,27 @@ block packaging even when strict navigation is off. Check `NAV WARNING:`
 and `NAVBRIDGE` for the affected room and coordinates. A disconnected
 sample alone does not establish whether the player can see that geometry.
 
+### Park routes, key anchors and real portal endpoints
+
+Park-generation pools and raised terrain cells are checked before their
+heights are installed. On each terrace, `protect_park_routes` finds the
+cheapest connection between every walk rectangle and stair endpoint, treating
+liquid and tower cells as costly. It clears only those paths, so a pool may
+still fill the rest of the park without cutting the route to a doorway,
+pickup or stair. This addresses the actual terrain gaps behind the previous
+`ROOM_7`, `ROOM_42` and `ROOM_25` failures.
+
+Key goals anchor navigation at the emitted pickup position, including Z,
+and the storey relocation pass compares that same node's progression tier.
+An XY-only lookup could otherwise select the roof of a `TAK4_Item_Closet`
+above the pickup. Teleporter connections no longer add graph-only shortcuts:
+the renderer records each planned 4TAK pad site, navigation validates the pad
+and an outward landing clear of the reverse trigger, and the exporter emits
+paired `misc_teleporter` and `misc_teleporter_dest` entities plus a directed
+teleport link. A blocked planned endpoint fails progression even when strict
+navigation checks are off. Teleporters remain selected by the trunk planner
+between grown room clusters, not as isolated-room fallbacks.
+
 ### Regression and dedicated-server movement checks
 
 `node tools/genfabs.cjs --storeys-only` regenerates the stair components
@@ -103,6 +124,14 @@ $maps = 'path\to\leakcheck_build\maps'
 node tools/4TAKbrush/check_storeys.js "$maps\4TAK_01.map" 'path\to\LOGS.txt' --floors=4 --key --crossing --route=route.txt
 .\tools\traversal\test.ps1 -Bsp "$maps\4TAK_01.bsp" -Route route.txt
 ```
+
+For a map with planned teleporter trunks, run
+`node tools/4TAKbrush/check_portals.js <map> <LOGS.txt>` against the final
+attempt. It checks every emitted `4TAK portal:` line against map entities,
+flooring, clear 32x56 player hulls at both ends, and separation of every
+landing from every solid portal pad. Actual player touch/teleport transfer is
+an engine callback and is not exercised by the Pmove-only adapter; the
+compiled BSP entity lump and pad geometry are checked statically.
 
 The Windows test requires VS 2022 x64, the matching `4TAK-dll/rerelease`
 headers and an installed `4TAKded.exe`, `baseq2/game_x64.dll` and base
@@ -234,6 +263,15 @@ The original `Deanship` crossing is conditional: a coverage reroll can
 replace it with a four-floor tower and no crossing. Use the final attempt's
 log to select the checks. The 16-floor run uses sparse navigation with
 explicit stair landing nodes.
+
+The navigation-root-cause checkpoint rechecked the compiled pad-free fixtures:
+`Dandruff Foxhole` passed 238 probes and 25 movement waypoints (blue key on
+the fourth floor), `VerticalStageOne` passed 62 probes and 9 waypoints, and
+the `Deanship` map 1 control compiled cleanly on its reroll after the first
+attempt failed progression on an unreachable yellow key (its separate map 3
+still has a pre-existing leak outside any changed geometry). `check_portals.js`
+passed all three Dandruff trunk connections, each with a matched pad and
+landing.
 Both Freight runs flagged a buried infantry spawn outside the tower and an
 avoidable fraction of 0.66. Highbay also reported a layout metric warning.
 

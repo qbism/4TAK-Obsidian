@@ -2305,13 +2305,16 @@ function Render_chunk(LEVEL, chunk, SEEDS)
       if not LEVEL.placed_key_items[key_id] then
         LEVEL.placed_key_items[key_id] = true
         local angle = geom.ANGLES[dir] or 0
+        local kx,ky = Trans.apply_xy(chunk.mx,chunk.my)
+        local kz = Trans.apply_z(z1+16)
+        -- Nav must anchor at the pickup, not an equally central roof.
+        key_goal.tak4_key_pos = {x=kx,y=ky,z=kz}
         if LEVEL.storeys and not chunk.lock and chunk.area.room and
            not chunk.area.room.is_secret and key_goal.chunk==chunk and
            table.has_elem(chunk.area.room.goals or {},key_goal) then
           -- Keep the original world position until the closed-gate nav
           -- flood can prove a replacement is on the same progression tier.
-          local x,y = Trans.apply_xy(chunk.mx,chunk.my)
-          key_goal.tak4_spawn = {id=key_id,x=x,y=y,z=Trans.apply_z(z1+16),angle=angle}
+          key_goal.tak4_spawn = {id=key_id,x=kx,y=ky,z=kz,angle=angle}
         else
           Trans.entity(key_id, chunk.mx, chunk.my, z1 + 16, { angle = angle })
         end
@@ -2610,6 +2613,13 @@ chunk.goal.action = "S1_OpenDoor"  -- FIXME IT SHOULD BE SET WHEN JOINER IS REND
 
   local function content_teleporter(chunk)
     local C = assert(chunk.conn)
+    if GAME.format == "4TAK" then
+      -- The DLL supplies the pad model and trigger; point prefabs may
+      -- include their own unrelated local teleport pair.
+      C.tak4_pads = C.tak4_pads or {}
+      C.tak4_pads[R] = {x=chunk.mx,y=chunk.my,z=z1,dir=player_face_dir(chunk)}
+      return
+    end
 
     local reqs =
     {
@@ -2897,6 +2907,10 @@ chunk.goal.action = "S1_OpenDoor"  -- FIXME IT SHOULD BE SET WHEN JOINER IS REND
     reqs.kind = "teleporter"
 
     local C = assert(chunk.conn)
+    if GAME.format == "4TAK" then
+      C.tak4_pads = C.tak4_pads or {}
+      C.tak4_pads[R] = {x=chunk.mx,y=chunk.my,z=z1,dir=dir,closet=true}
+    end
 
     if C.R1 == A.room then
       skin. in_tag = C.tele_tag2

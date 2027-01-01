@@ -172,8 +172,7 @@ function NavTAK4_build(LEVEL)
   -- a real link needs continuity between the two nodes: no wall between
   -- them, floor under the whole span (no links across pits) and headroom
   -- along the way.  Steep spans (stairs) are sampled more densely.
-  local function link_ok(a, b)
-    local A, B = nodes[a], nodes[b]
+  local function segment_ok(A, B)
     if not A or not B then return false end
     if A.storey and B.storey and A.mezz == B.mezz and
        not TAK4_STOREYS.link(A.mezz,A,B) then return false,"door jamb" end
@@ -202,6 +201,8 @@ function NavTAK4_build(LEVEL)
 
     return true
   end
+
+  local function link_ok(a,b) return segment_ok(nodes[a],nodes[b]) end
 
   local linked_pairs = {}
   -- A dense patch of terrain can spend the entire NAV3 budget before
@@ -612,12 +613,15 @@ function NavTAK4_build(LEVEL)
     return ax or bx, ay or by
   end
 
-  local function nearest_node(room, x, y)
+  local function nearest_node(room, x, y, z)
     local best, best_d
 
     for _, id in ipairs(nodes_by_room[room] or {}) do
       local N = nodes[id]
       local d = (N.x - x) ^ 2 + (N.y - y) ^ 2
+      -- Choose the storey at the requested height, not a roof directly
+      -- above a pickup or doorway. Unspecified z keeps legacy XY search.
+      if z then d = d + 4 * (N.z - z) ^ 2 end
 
       if not best_d or d < best_d then
         best_d = d
@@ -701,46 +705,6 @@ function NavTAK4_build(LEVEL)
           local dz = math.abs(nodes[best_a].z - nodes[best_b].z)
           add_link_once(best_a, best_b, link_type(dz), 0)
         end
-      end
-    end
-  end
-
-  -- teleporter connections have no edges (and no shared geometry): the
-  -- two ends are arbitrary spots, so join the main component of each
-  -- room with a teleport link
-  for _, C in pairs(LEVEL.conns or {}) do
-    local R1, R2 = C.R1, C.R2
-
-    if C.kind == "teleporter" and R1 and R2 then
-      local comp, comp_size = components_of()
-
-      local function main_node(room)
-        local best, best_size, best_d
-
-        local cx, cy, count = 0, 0, 0
-        for _, id in ipairs(nodes_by_room[room] or {}) do
-          cx, cy, count = cx + nodes[id].x, cy + nodes[id].y, count + 1
-        end
-        if count > 0 then cx, cy = cx / count, cy / count end
-
-        for _, id in ipairs(nodes_by_room[room] or {}) do
-          local c = comp[id]
-          local size = comp_size[c] or 0
-          local d = (nodes[id].x - cx) ^ 2 + (nodes[id].y - cy) ^ 2
-
-          if not best or size > best_size or (size == best_size and d < best_d) then
-            best, best_size, best_d = id, size, d
-          end
-        end
-
-        return best
-      end
-
-      local n1 = main_node(R1)
-      local n2 = main_node(R2)
-
-      if n1 and n2 then
-        add_link_once(n1, n2, LINK_TELEPORT, 0, door_keys_of(C))
       end
     end
   end
@@ -1296,8 +1260,7 @@ function NavTAK4_build(LEVEL)
     local dense_rooms, dense_seeds = 0, 0
     local comp_all = components_of()
     -- Hard budgets: a heavily fragmented giant map must not turn
-    -- densification into minutes of probing (GUI freeze).  Access
-    -- pads remain the fallback for whatever is left unreached.
+    -- densification into minutes of probing (GUI freeze).
     local dense_t0 = os.clock()
     local dense_spent = false
 
@@ -1446,6 +1409,72 @@ function NavTAK4_build(LEVEL)
     end
   end
 
+  -- Only connect the actual planned sites. A player arriving from the
+  -- other cluster must land clear of the reverse trigger, facing out.
+  local bad_ports = {}
+  local function port_end(C,R)
+    local P = C.tak4_pads and C.tak4_pads[R]
+    if not P then return end
+    local function clear(x,y)
+      for _,u in ipairs({-31,0,31}) do
+        for _,v in ipairs({-31,0,31}) do
+          if not stand_ok(x+u,y+v,P.z) or
+             gui.trace_ray(x+u,y+v,P.z+4,x+u,y+v,P.z+72,"p") then return false end
+        end
+      end
+      return true
+    end
+    if not clear(P.x,P.y) then return end
+    local dirs = {P.dir}
+    if not P.closet then dirs = {P.dir,geom.LEFT[P.dir],geom.RIGHT[P.dir],10-P.dir} end
+    for _,dir in ipairs(dirs) do
+      local dx,dy = geom.delta(dir)
+      for _,d in ipairs({96,80,128}) do
+        local D = {x=P.x+dx*d,y=P.y+dy*d,z=P.z}
+        if clear(D.x,D.y) and clear(P.x+dx*d/2,P.y+dy*d/2) and segment_ok(P,D) then
+          local best,dist
+          for _,id in ipairs(nodes_by_room[R] or {}) do
+            local N = nodes[id]
+            local d2 = (N.x-D.x)^2+(N.y-D.y)^2
+            if d2<=128^2 and (not dist or d2<dist) and math.abs(N.z-D.z)<=16
+               and segment_ok(D,N) then best,dist=id,d2 end
+          end
+          if best then
+            local key = C.name..R.name
+            local pad = add_node(P.x,P.y,P.z,R,nodes[best].area,NODE_TELEPORTER,key.."out",true)
+            local dest = add_node(D.x,D.y,D.z,R,nodes[best].area,0,key.."in",true)
+            add_link(pad,dest,LINK_WALK)
+            add_link(dest,best,LINK_WALK)
+            return {pad=pad,dest=dest,dir=dir}
+          end
+        end
+      end
+    end
+  end
+  for _,C in ipairs(LEVEL.conns or {}) do
+    if C.kind=="teleporter" then
+      local a,b = port_end(C,C.R1),port_end(C,C.R2)
+      if not a or not b then
+        table.insert(bad_ports,"blocked teleporter "..C.name.." in "..(not a and C.R1 or C.R2).name)
+      else
+        local function emit(src,dst,tag)
+          local P,D = nodes[src.pad],nodes[dst.dest]
+          local target = "tak4_trunk_"..tag
+          raw_add_entity({id="misc_teleporter",x=P.x,y=P.y,z=P.z+24,target=target})
+          raw_add_entity({id="misc_teleporter_dest",x=D.x,y=D.y,z=D.z+24,
+                          targetname=target,angle=geom.ANGLES[dst.dir]})
+          gui.nav_add_link(src.pad,dst.dest,LINK_TELEPORT,0)
+          table.insert(edges[src.pad],{to=dst.dest,type=LINK_TELEPORT})
+          link_total = link_total+1
+          gui.printf("4TAK portal: %s %s %d,%d,%d -> %s %d,%d,%d\n",
+            target,P.room.name,P.x,P.y,P.z,D.room.name,D.x,D.y,D.z)
+        end
+        emit(a,b,C.tele_tag1)
+        emit(b,a,C.tele_tag2)
+      end
+    end
+  end
+
   if link_total + 2 * #shortcuts > LINK_BUDGET then
     table.sort(shortcuts, function(P,Q)
       if P.dist ~= Q.dist then return P.dist < Q.dist end
@@ -1507,7 +1536,13 @@ function NavTAK4_build(LEVEL)
     for _, G in ipairs(R.goals or {}) do
       local C = G.chunk
       if C and C.mx and C.my then
-        local id = nearest_node(R, C.mx, C.my)
+        local x,y,z = C.mx,C.my
+        if G.tak4_key_pos then
+          x,y,z = G.tak4_key_pos.x,G.tak4_key_pos.y,G.tak4_key_pos.z-16
+        else
+          z = C.floor_h or (C.area and C.area.floor_h)
+        end
+        local id = nearest_node(R, x, y, z)
         if id and G.kind == "KEY" and G.item then
           key_nodes[id] = key_nodes[id] or {}
           table.insert(key_nodes[id], G.item)
@@ -1678,7 +1713,7 @@ function NavTAK4_build(LEVEL)
     end
     if blocked > 0 then table.insert(issues, "freight shaft obstructed at "..blocked.." samples") end
   end
-  local progression = {}
+  local progression = bad_ports
   local layout = LEVEL.tak4_layout_metrics
   if LEVEL.tak4_quest_reachable == false or (layout and not layout.reachable) then
     table.insert(progression, "quest graph blocks exit")

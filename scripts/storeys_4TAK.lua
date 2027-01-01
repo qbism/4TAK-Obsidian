@@ -20,7 +20,8 @@ function V.place_key(LEVEL,nodes,upper,tiers,keys,required,nearest)
     for _,G in ipairs(R.goals or {}) do
       if G.tak4_spawn then
         table.insert(options,G)
-        local old = nearest(R,G.chunk.mx,G.chunk.my)
+        local old = nearest(R,G.chunk.mx,G.chunk.my,
+                            G.tak4_key_pos and G.tak4_key_pos.z-16)
         if old and tiers[old] and required[G.item] then
           for id,M in pairs(upper) do
             local N = nodes[id]
@@ -47,6 +48,7 @@ function V.place_key(LEVEL,nodes,upper,tiers,keys,required,nearest)
       end
       keys[best.id] = {G.item}
       spawn.x,spawn.y,spawn.z = N.x,N.y,N.z+16
+      G.tak4_key_pos = {x=N.x,y=N.y,z=N.z+16}
       G.storey = N.storey
       gui.printf("4TAK upstairs key: %s %s xyz=%d,%d,%d tier=%d\n",
         spawn.id,N.storey.name,spawn.x,spawn.y,spawn.z,tiers[best.id])

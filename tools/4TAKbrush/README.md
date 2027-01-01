@@ -85,6 +85,14 @@ overlaid (`S` start, `E` exit, `K` key, `M` monster, `T` teleporter).
 Useful for eyeballing layout connectivity against a `.pts` leak path
 or a nav reachability failure.
 
+### `check_portals.js` - planned teleporter endpoints
+
+`node tools/4TAKbrush/check_portals.js <map> <LOGS.txt>` compares the final
+attempt's `4TAK portal:` lines with the exported pad and destination entities.
+It requires matching targets, floor and clear 32x56 player hull space at both
+ends, and a landing outside every solid pad/trigger radius. It is a static
+geometry/entity check; actual trigger dispatch needs an in-engine client.
+
 ### `check_storeys.js` - upper rooms, stairs, keys and crossings
 
 `node tools/4TAKbrush/check_storeys.js <map> <LOGS.txt> --floors=4 --key --crossing --route=route.txt`

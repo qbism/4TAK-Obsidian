@@ -473,10 +473,11 @@ Add-TAK4Entity $map $world
 
 Add-TAK4Box $world 0 0 -16 128 128 0    'e1u1/floor3_1'
 Add-TAK4Box $world 0 0 128 128 128 144  'e1u1/ceil1_1'
+# Three sides only: the open front is the monsters' exit. 4TAK cages
+# are defensive barricades, never sealed Doom-style traps.
 Add-TAK4Box $world 0 0 0 16 128 128     'e1u1/metal1_1'
 Add-TAK4Box $world 112 0 0 128 128 128  'e1u1/metal1_1'
 Add-TAK4Box $world 0 112 0 128 128 128  'e1u1/metal1_1'
-Add-TAK4Box $world 16 0 0 112 8 128     'e1u1/metal1_1'
 
 Add-TAK4Point $map 'obsidian_spot' 64 64 0 @{ kind = 'cage'; radius = '32'; height = '64' }
 Add-TAK4Point $map 'light' 64 64 96 @{ light = '180' }

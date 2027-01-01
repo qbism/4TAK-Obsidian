@@ -16,6 +16,13 @@ Keep gameplay geometry and visual dressing legible at the original game's
 scale. High-resolution replacement art and glow masks may add detail, but
 should not be required to read a door, hazard, route, or objective.
 
+4TAK cages are defensive barricades for the monsters, not Doom-style sealed
+traps. Give each cage one or two deliberate ways out so its occupants can
+join the fight; generated component cages keep both open ends and the starter
+cage leaves its front open. Do not close those exits with added walls. For
+stationary defensive weapons, use the game's turret entities instead of
+building a sealed gun emplacement.
+
 ## Scope and evidence
 
 This is an authoring guide. The examples below are grounded in the checked-in

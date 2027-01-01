@@ -321,7 +321,7 @@ OB_MODULES["4TAK_ui"] =
       label = _("Strict Nav Checks"),
       valuator = "button",
       default = 0,
-      tooltip = _("Treat navigation reachability issues as build errors instead of warnings."),
+      tooltip = _("Also fail on disconnected upper routes and other navigation validation issues. Required keys, locks and the exit are always checked."),
     },
 
     {

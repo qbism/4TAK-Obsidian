@@ -733,6 +733,11 @@ function ob_set_config(name, value)
     end
   elseif name == "theme" then
     assert(OB_CONFIG.theme)
+    -- Read older 4TAK configs without registering duplicate theme choices.
+    if not OB_THEMES[value] and value:match("^q2") then
+      local migrated = "4TAK" .. value:sub(3)
+      if OB_THEMES[migrated] then value = migrated end
+    end
     if not OB_THEMES[value] then
       gui.printf("Ignoring unknown theme: %s\n", value)
       return

@@ -80,19 +80,19 @@ PREFABS.TAK4_Kit_Console =
 {
   template = "TAK4_Kit_Strip", file = "architecture/console.map",
   height = 120, mount = 24, env = "building", prob = 55,
-  preferred_theme = "q2base", feature = "console", max_per_room = 3,
+  preferred_theme = "4TAKbase", feature = "console", max_per_room = 3,
 }
 
 PREFABS.TAK4_Kit_Conduit =
 {
   template = "TAK4_Kit_Strip", file = "architecture/conduit.map",
-  height = 112, mount = 32, prob = 30, preferred_theme = "q2industrial", feature = "pipe",
+  height = 112, mount = 32, prob = 30, preferred_theme = "4TAKindustrial", feature = "pipe",
 }
 
 PREFABS.TAK4_Kit_Vent =
 {
   template = "TAK4_Kit_Strip", file = "architecture/vent.map",
-  height = 112, mount = 24, prob = 25, preferred_theme = "q2city", feature = "vent",
+  height = 112, mount = 24, prob = 25, preferred_theme = "4TAKcity", feature = "vent",
 }
 
 PREFABS.TAK4_Kit_Beamed =

@@ -6,7 +6,7 @@
 
 .DESCRIPTION
   Uses a scratch runner directory (a full copy of the generator with
-  obsidian-headless.exe, default %TEMP%\opencode\q2checks-single).
+  obsidian-headless.exe, default %TEMP%\opencode\4TAKchecks-single).
   Per seed it rewrites the ob_get_random_words/ob_get_password
   override at the tail of the runner's scripts/obsidian.lua, runs a
   headless generation, then parses leakcheck.status.txt + LOGS.txt.
@@ -22,7 +22,7 @@
   .\tools\seed_sweep.ps1 -Seeds Alpha,Bravo,Charlie -Compile -OutFile sweep.csv
 #>
 param(
-    [string]$Runner = "$env:TEMP\opencode\q2checks-single",
+    [string]$Runner = "$env:TEMP\opencode\4TAKchecks-single",
     [string[]]$Seeds = @(),
     [int]$Count = 8,
     [int]$Stride = 7919,
@@ -110,8 +110,8 @@ try {
         $class = "ok"
         if ($logs -match 'ERROR MESSAGE') { $class = "lua-error" }
         elseif ($errLines -match 'incomplete elevator|shootable movewith|would not be touchable|path missing corner|elevator has fewer') { $class = "machinery" }
-        elseif ($errLines -match 'exit unreachable|exit blocked') { $class = "nav" }
-        elseif ($errLines -match 'missing planned key') { $class = "quest" }
+        elseif ($errLines -match 'exit unreachable|exit blocked|unmapped (start|exit)|navigation not checked|unreachable key') { $class = "nav" }
+        elseif ($errLines -match 'rejected layout|missing planned key|missing pickup for key_|exit reachable without|bypassable quest locks|quest graph blocks exit') { $class = "quest" }
         elseif ($errLines -match 'compilation failed') { $class = "leak" }
         elseif ($errLines) { $class = "check" }
         elseif ($Compile -and $phase -ne "done") { $class = "incomplete" }

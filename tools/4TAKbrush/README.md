@@ -85,6 +85,17 @@ overlaid (`S` start, `E` exit, `K` key, `M` monster, `T` teleporter).
 Useful for eyeballing layout connectivity against a `.pts` leak path
 or a nav reachability failure.
 
+### `check_storeys.js` - upper rooms, stairs, keys and crossings
+
+`node tools/4TAKbrush/check_storeys.js <map> <LOGS.txt> --floors=4 --key --crossing --route=route.txt`
+
+Use the matching single-map log. Omit optional assertions for features
+that the final layout does not contain. The route is for the dedicated
+server probe in `tools/traversal/test.ps1`; use the BSP from that export.
+For blocked routes, compare `NAV WARNING:` sample coordinates and
+`NAVBRIDGE` failures to actual pickup origins and surrounding solids.
+See [vertical test instructions](../../docs/4TAK-vertical-design.md).
+
 ### Rotating-brush checks (in the generator, no standalone script)
 
 `source/4TAK_checks.h` verifies every `func_rotating`: origin inside the

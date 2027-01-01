@@ -526,107 +526,6 @@ void WriteKeyTrigger(MapWriter &writer, const std::vector<const csg_brush_c *> &
     writer.EntityEnd();
 }
 
-// Guarantee that every keyed door that makes it into the map has its key
-// item somewhere in the map.  Key identity is canonical here, so a key is
-// only ever added when its classname is genuinely absent.
-void EnsureDoorKeys(const std::map<csg_entity_c *, std::vector<const csg_brush_c *>> &linked,
-                    const std::set<csg_entity_c *> &                              drop_entities,
-                    const std::set<std::string> &                                 live_targetnames)
-{
-    std::set<std::string> have;
-
-    for (csg_entity_c *E : all_entities)
-    {
-        if (!E || drop_entities.count(E))
-        {
-            continue;
-        }
-
-        const std::string k = CanonicalKeyName(E->id);
-
-        if (!k.empty())
-        {
-            have.insert(k);
-        }
-    }
-
-    std::vector<csg_entity_c *> added;
-
-    for (csg_entity_c *E : all_entities)
-    {
-        if (!E || E->id != "func_door")
-        {
-            continue;
-        }
-
-        // a brush entity whose brushes were consumed will not be written
-        if (!E->props.getStr("link_id").empty() && linked.find(E) == linked.end())
-        {
-            continue;
-        }
-
-        // a door whose auto-wired target is gone will not be written
-        const std::string target = E->props.getStr("target");
-
-        if (StringPrefixCompare(target, "tak4_auto_") == 0 && live_targetnames.find(target) == live_targetnames.end())
-        {
-            continue;
-        }
-
-        const std::string raw = E->props.getStr("key");
-
-        if (raw.empty())
-        {
-            continue;
-        }
-
-        const std::string k = CanonicalKeyName(raw);
-
-        if (k.empty())
-        {
-            LogPrint("4TAK: WARNING: door has unknown key '%s'\n", raw.c_str());
-            continue;
-        }
-
-        // keep the door and the key item on the same name
-        if (k != raw)
-        {
-            E->props.Add("key", k);
-        }
-
-        if (have.count(k))
-        {
-            continue;
-        }
-
-        csg_entity_c *K = new csg_entity_c();
-
-        K->id = k;
-        K->x  = E->x;
-        K->y  = E->y;
-        K->z  = E->z + 24;
-
-        K->props.Add("angle", "0");
-
-        if (!PlaceGroundEntity(K))
-        {
-            LogPrint("4TAK: WARNING: no room for key %s near door\n", k.c_str());
-            delete K;
-            continue;
-        }
-
-        added.push_back(K);
-        have.insert(k);
-
-        LogPrint("4TAK: added missing key %s near door\n", k.c_str());
-    }
-
-    for (csg_entity_c *K : added)
-    {
-        all_entities.push_back(K);
-    }
-}
-
 std::string LowerASCII(std::string_view text)
 {
     std::string result(text);
@@ -671,7 +570,10 @@ std::string WarningCategory(const std::string &line, const std::string &next)
     if (has("could not add a secret exit")) return "unplaced_secret_exit";
     if (has("using replacement boss")) return "replacement_boss";
     if (has("cannot place boss monster")) return "unplaced_boss";
-    if (has("access pads required")) return "access_pads";
+    if (has("nav warning:") && has("progression:")) return "nav_progression";
+    if (has("nav warning:") && has("fragmented")) return "nav_fragmented";
+    if (has("nav warning:") && has("unreachable node")) return "nav_unreachable";
+    if (has("nav warning:")) return "navigation";
     if (has("layout metrics failing")) return "layout_metrics";
     if (has("nav exit isolated")) return "nav_exit_isolated";
     if (has("upper nodes unreachable")) return "nav_upper_unreachable";
@@ -1074,6 +976,18 @@ std::string game_interface_c::Filename()
 
 void game_interface_c::EndLevel()
 {
+    const auto rejected = level_props.find("tak4_check_reject_layout");
+    if (rejected != level_props.end())
+    {
+        checks.Error(level_name + ": rejected layout: " + rejected->second);
+        ++level_index;
+        WriteStatus("level_done");
+        level_name.clear();
+        level_desc.clear();
+        level_props.clear();
+        return;
+    }
+
     if (level_name.empty())
     {
         FatalError("Script problem: did not set level name!\n");
@@ -1289,10 +1203,8 @@ void game_interface_c::EndLevel()
         }
     }
 
-    // after linking and dropping, so only doors that will be written get
-    // a key, and only keys that will actually be written count as present
-    EnsureDoorKeys(linked, drop_entities, live_targetnames);
-
+    // CheckMap rejects missing pickups after export. Never create a new
+    // pickup beside a door after the progression flood has run.
     MapWriter writer;
 
     writer.SetCaps(min_bottom - 128, max_top + 128);
@@ -1441,15 +1353,16 @@ void game_interface_c::EndLevel()
                     level_props.count("tak4_check_freight") != 0);
     const auto &summary = level_props["tak4_check_summary"];
     const auto &issue = level_props["tak4_check_issue"];
+    const auto &progression = level_props["tak4_check_progression"];
+    if (!progression.empty()) checks.Error(map_name + ": " + progression);
     if (!summary.empty()) checks.lines.push_back(map_name + ": " + summary);
     if (summary.empty() || !issue.empty())
     {
         const auto msg = map_name + ": " + (summary.empty() ? "navigation not checked" : issue);
-        if (strict_nav) checks.Error(msg);
+        if (strict_nav || summary.empty())
+            checks.Error(msg);
         else checks.Warn(msg);
     }
-    if (!level_props["tak4_check_repairs"].empty())
-        checks.Warn(map_name + ": access pads required for " + level_props["tak4_check_repairs"]);
     if (!level_props["tak4_check_layout_warn"].empty())
         checks.Warn(map_name + ": layout metrics failing after retries: " +
                     level_props["tak4_check_layout_warn"]);
@@ -1473,7 +1386,12 @@ void game_interface_c::EndLevel()
         IsAutoPath(basedir_option) ? EnvOr("TAK4_BASEDIR", "") : basedir_option;
     std::string logfile;
 
-    if (basedir_source.empty())
+    if (checks.errors != prior_errors)
+    {
+        checks.lines.push_back(map_name + ": skipped compilation after validation errors");
+        LogPrint("4TAK: validation failed, skipping q2tool for %s\n", map_name.c_str());
+    }
+    else if (basedir_source.empty())
     {
         checks.lines.push_back(map_name + ": map only (baseq2 asset directory unset)");
         LogPrint("4TAK: no baseq2 asset directory set, keeping .map only: %s\n", map_file.c_str());

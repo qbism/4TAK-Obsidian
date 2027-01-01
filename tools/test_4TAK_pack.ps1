@@ -1,9 +1,9 @@
 # Load every BSP in a generated 4TAK pack in 4TAK and report errors.
 #
-#   pwsh -File tools/test_tak4_pack.ps1 -PackDir build\q2pack_build\maps
+#   pwsh -File tools/test_4TAK_pack.ps1 -PackDir build\4TAKpack_build\maps
 
 param(
-  [string]$PackDir = 'build\q2pack_build\maps',
+  [string]$PackDir = 'build\4TAKpack_build\maps',
   [string]$Baseq2 = 'C:\Users\PC\4TAK\baseq2',
   [string]$GameDir = 'C:\Users\PC\4TAK',
   [string]$Engine  = 'C:\Users\PC\4TAK\4TAKded.exe',
@@ -29,8 +29,8 @@ foreach ($bsp in Get-ChildItem $PackDir -Filter *.bsp | Sort-Object Name) {
   $mapName = $bsp.BaseName
   Copy-Item $bsp.FullName (Join-Path $mapsDir "$mapName.bsp") -Force
 
-  $log = Join-Path $env:TEMP "q2pack_$mapName.log"
-  $err = Join-Path $env:TEMP "q2pack_$mapName.err"
+  $log = Join-Path $env:TEMP "4TAKpack_$mapName.log"
+  $err = Join-Path $env:TEMP "4TAKpack_$mapName.err"
 
   $p = Start-Process -FilePath $Engine `
     -ArgumentList '+set', 'game', $modName, '+map', $mapName `

@@ -2,8 +2,8 @@
 --  4TAK THEMES
 --------------------------------------------------------------------
 --
---  Three level themes: Base (q2base), Industrial (q2industrial),
---  City (q2city).
+--  Three level themes: Base (4TAKbase), Industrial (4TAKindustrial),
+--  City (4TAKcity).
 --
 --  The material palettes are harvested from the original Oblige 4.28
 --  4TAK theme set (Base_generic, Cave_generic, Outdoors_generic),
@@ -142,7 +142,7 @@ TAK4.THEMES =
   -- blue lighting, slime in the lower levels.
   ------------------------------------------------------------------
 
-  q2base = tak4_theme(
+  ["4TAKbase"] = tak4_theme(
   {
     liquids = { water = 65, mud = 5, slime = 20, lava = 10 },
 
@@ -203,7 +203,7 @@ TAK4.THEMES =
   -- orange lighting, toxic liquids and lots of caverns.
   ------------------------------------------------------------------
 
-  q2industrial = tak4_theme(
+  ["4TAKindustrial"] = tak4_theme(
   {
     liquids = { water = 25, mud = 20, slime = 40, lava = 15 },
 
@@ -267,7 +267,7 @@ TAK4.THEMES =
   -- lighting, canals and parks, many outdoor rooms.
   ------------------------------------------------------------------
 
-  q2city = tak4_theme(
+  ["4TAKcity"] = tak4_theme(
   {
     liquids = { water = 80, mud = 10, slime = 5, lava = 5 },
 
@@ -343,7 +343,7 @@ TAK4.ROOM_THEMES =
   -- BASE rooms
   ------------------------------------------------------------------
 
-  q2base_building =
+  ["4TAKbase_building"] =
   {
     env   = "building",
     prob  = 70,
@@ -354,7 +354,7 @@ TAK4.ROOM_THEMES =
     ceilings = { CEIL1_1 = 40, GRATE1_4 = 20, GRNX2_5 = 10 },
   },
 
-  q2base_labs =
+  ["4TAKbase_labs"] =
   {
     env   = "building",
     prob  = 45,
@@ -368,7 +368,7 @@ TAK4.ROOM_THEMES =
     light_adjusts = { 0, 16 },
   },
 
-  q2base_hangar =
+  ["4TAKbase_hangar"] =
   {
     env   = "building",
     prob  = 35,
@@ -381,7 +381,7 @@ TAK4.ROOM_THEMES =
     light_adjusts = { -16, 0 },
   },
 
-  q2base_hallway =
+  ["4TAKbase_hallway"] =
   {
     env   = "hallway",
     prob  = 60,
@@ -391,7 +391,7 @@ TAK4.ROOM_THEMES =
     ceilings = { CEIL1_1 = 50 },
   },
 
-  q2base_hallway_vent =
+  ["4TAKbase_hallway_vent"] =
   {
     env   = "hallway",
     group = "vent",
@@ -402,7 +402,7 @@ TAK4.ROOM_THEMES =
     ceilings = { GRATE1_4 = 50 },
   },
 
-  q2base_hallway_mineshaft =
+  ["4TAKbase_hallway_mineshaft"] =
   {
     env   = "hallway",
     group = "mineshaft",
@@ -413,7 +413,7 @@ TAK4.ROOM_THEMES =
     ceilings = { CEIL1_1 = 50 },
   },
 
-  q2base_hallway_deuce =
+  ["4TAKbase_hallway_deuce"] =
   {
     env   = "hallway",
     group = "deuce",
@@ -424,7 +424,7 @@ TAK4.ROOM_THEMES =
     ceilings = { CEIL1_1 = 50 },
   },
 
-  q2base_hallway_metro =
+  ["4TAKbase_hallway_metro"] =
   {
     env   = "hallway",
     group = "metro",
@@ -435,7 +435,7 @@ TAK4.ROOM_THEMES =
     ceilings = { BASIC1_8 = 50 },
   },
 
-  q2base_outdoor =
+  ["4TAKbase_outdoor"] =
   {
     env   = "outdoor",
     prob  = 55,
@@ -447,7 +447,7 @@ TAK4.ROOM_THEMES =
     naturals = { ROCKS19_1 = 40, ROCKS22_1 = 25, GRASS1_4 = 15 },
   },
 
-  q2base_outdoor_court =
+  ["4TAKbase_outdoor_court"] =
   {
     env   = "outdoor",
     prob  = 35,
@@ -459,7 +459,7 @@ TAK4.ROOM_THEMES =
     naturals = { GRASS1_4 = 40, ROCKS19_1 = 25, ROCK1_1 = 15 },
   },
 
-  q2base_cave =
+  ["4TAKbase_cave"] =
   {
     env   = "cave",
     prob  = 40,
@@ -471,7 +471,7 @@ TAK4.ROOM_THEMES =
     naturals = { ROCK1_1 = 50, ROCK0_1 = 20, ROCK25_1 = 30 },
   },
 
-  q2base_cave_cavern =
+  ["4TAKbase_cave_cavern"] =
   {
     env   = "cave",
     prob  = 25,
@@ -483,7 +483,7 @@ TAK4.ROOM_THEMES =
     naturals = { ROCK25_1 = 40, ROCKS24_2 = 30, ROCKS21_1 = 20 },
   },
 
-  q2base_park =
+  ["4TAKbase_park"] =
   {
     env   = "park",
     prob  = 25,
@@ -499,7 +499,7 @@ TAK4.ROOM_THEMES =
   -- INDUSTRIAL rooms
   ------------------------------------------------------------------
 
-  q2industrial_building =
+  ["4TAKindustrial_building"] =
   {
     env   = "building",
     prob  = 60,
@@ -510,7 +510,7 @@ TAK4.ROOM_THEMES =
     ceilings = { CEIL1_13 = 40, GRATE1_4 = 20, METAL37_1 = 15 },
   },
 
-  q2industrial_refinery =
+  ["4TAKindustrial_refinery"] =
   {
     env   = "building",
     prob  = 45,
@@ -523,7 +523,7 @@ TAK4.ROOM_THEMES =
     light_adjusts = { -16, 0, 16 },
   },
 
-  q2industrial_warehouse =
+  ["4TAKindustrial_warehouse"] =
   {
     env   = "building",
     prob  = 40,
@@ -536,7 +536,7 @@ TAK4.ROOM_THEMES =
     light_adjusts = { -16, 0 },
   },
 
-  q2industrial_hallway =
+  ["4TAKindustrial_hallway"] =
   {
     env   = "hallway",
     prob  = 60,
@@ -546,7 +546,7 @@ TAK4.ROOM_THEMES =
     ceilings = { CEIL1_13 = 50 },
   },
 
-  q2industrial_hallway_vent =
+  ["4TAKindustrial_hallway_vent"] =
   {
     env   = "hallway",
     group = "vent",
@@ -557,7 +557,7 @@ TAK4.ROOM_THEMES =
     ceilings = { GRATE1_4 = 50 },
   },
 
-  q2industrial_hallway_mineshaft =
+  ["4TAKindustrial_hallway_mineshaft"] =
   {
     env   = "hallway",
     group = "mineshaft",
@@ -568,7 +568,7 @@ TAK4.ROOM_THEMES =
     ceilings = { MINE06_3 = 50 },
   },
 
-  q2industrial_hallway_deuce =
+  ["4TAKindustrial_hallway_deuce"] =
   {
     env   = "hallway",
     group = "deuce",
@@ -579,7 +579,7 @@ TAK4.ROOM_THEMES =
     ceilings = { CEIL1_13 = 50 },
   },
 
-  q2industrial_hallway_metro =
+  ["4TAKindustrial_hallway_metro"] =
   {
     env   = "hallway",
     group = "metro",
@@ -590,7 +590,7 @@ TAK4.ROOM_THEMES =
     ceilings = { CEIL1_13 = 50 },
   },
 
-  q2industrial_outdoor =
+  ["4TAKindustrial_outdoor"] =
   {
     env   = "outdoor",
     prob  = 45,
@@ -602,7 +602,7 @@ TAK4.ROOM_THEMES =
     naturals = { ROCK1_1 = 40, ROCKS24_2 = 25, GRASS1_4 = 10 },
   },
 
-  q2industrial_outdoor_yard =
+  ["4TAKindustrial_outdoor_yard"] =
   {
     env   = "outdoor",
     prob  = 30,
@@ -614,7 +614,7 @@ TAK4.ROOM_THEMES =
     naturals = { ROCK1_1 = 30, GRASS1_4 = 20, ROCKS19_1 = 20 },
   },
 
-  q2industrial_cave =
+  ["4TAKindustrial_cave"] =
   {
     env   = "cave",
     prob  = 35,
@@ -626,7 +626,7 @@ TAK4.ROOM_THEMES =
     naturals = { ROCK1_1 = 45, ROCK0_1 = 25, ROCK25_1 = 20 },
   },
 
-  q2industrial_cave_mine =
+  ["4TAKindustrial_cave_mine"] =
   {
     env   = "cave",
     prob  = 25,
@@ -638,7 +638,7 @@ TAK4.ROOM_THEMES =
     naturals = { MINE05_1 = 35, ROCK1_1 = 30, ROCK25_1 = 20 },
   },
 
-  q2industrial_park =
+  ["4TAKindustrial_park"] =
   {
     env   = "park",
     prob  = 20,
@@ -654,7 +654,7 @@ TAK4.ROOM_THEMES =
   -- CITY rooms
   ------------------------------------------------------------------
 
-  q2city_building =
+  ["4TAKcity_building"] =
   {
     env   = "building",
     prob  = 55,
@@ -665,7 +665,7 @@ TAK4.ROOM_THEMES =
     ceilings = { CEIL1_14 = 40, CEIL1_14 = 20 },
   },
 
-  q2city_office =
+  ["4TAKcity_office"] =
   {
     env   = "building",
     prob  = 40,
@@ -678,7 +678,7 @@ TAK4.ROOM_THEMES =
     light_adjusts = { 0, 16 },
   },
 
-  q2city_apartment =
+  ["4TAKcity_apartment"] =
   {
     env   = "building",
     prob  = 35,
@@ -691,7 +691,7 @@ TAK4.ROOM_THEMES =
     light_adjusts = { -16, 0 },
   },
 
-  q2city_hallway =
+  ["4TAKcity_hallway"] =
   {
     env   = "hallway",
     prob  = 55,
@@ -701,7 +701,7 @@ TAK4.ROOM_THEMES =
     ceilings = { CEIL1_14 = 50 },
   },
 
-  q2city_hallway_vent =
+  ["4TAKcity_hallway_vent"] =
   {
     env   = "hallway",
     group = "vent",
@@ -712,7 +712,7 @@ TAK4.ROOM_THEMES =
     ceilings = { CEIL1_24 = 50 },
   },
 
-  q2city_hallway_mineshaft =
+  ["4TAKcity_hallway_mineshaft"] =
   {
     env   = "hallway",
     group = "mineshaft",
@@ -723,7 +723,7 @@ TAK4.ROOM_THEMES =
     ceilings = { ROCK25_1 = 50 },
   },
 
-  q2city_hallway_deuce =
+  ["4TAKcity_hallway_deuce"] =
   {
     env   = "hallway",
     group = "deuce",
@@ -734,7 +734,7 @@ TAK4.ROOM_THEMES =
     ceilings = { CEIL1_14 = 50 },
   },
 
-  q2city_hallway_metro =
+  ["4TAKcity_hallway_metro"] =
   {
     env   = "hallway",
     group = "metro",
@@ -745,7 +745,7 @@ TAK4.ROOM_THEMES =
     ceilings = { CEIL1_14 = 50 },
   },
 
-  q2city_outdoor =
+  ["4TAKcity_outdoor"] =
   {
     env   = "outdoor",
     prob  = 60,
@@ -757,7 +757,7 @@ TAK4.ROOM_THEMES =
     naturals = { GRASS1_2 = 40, ROCKS19_1 = 25, ROCK1_1 = 15 },
   },
 
-  q2city_outdoor_street =
+  ["4TAKcity_outdoor_street"] =
   {
     env   = "outdoor",
     prob  = 40,
@@ -769,7 +769,7 @@ TAK4.ROOM_THEMES =
     naturals = { ROCKS19_1 = 35, GRASS1_2 = 25, ROCK1_1 = 15 },
   },
 
-  q2city_outdoor_plaza =
+  ["4TAKcity_outdoor_plaza"] =
   {
     env   = "outdoor",
     prob  = 30,
@@ -781,7 +781,7 @@ TAK4.ROOM_THEMES =
     naturals = { GRASS1_2 = 45, ROCKS19_1 = 20, ROCK1_1 = 10 },
   },
 
-  q2city_cave =
+  ["4TAKcity_cave"] =
   {
     env   = "cave",
     prob  = 20,
@@ -793,7 +793,7 @@ TAK4.ROOM_THEMES =
     naturals = { ROCK1_1 = 45, ROCK25_1 = 30, ROCK0_1 = 20 },
   },
 
-  q2city_cave_sewer =
+  ["4TAKcity_cave_sewer"] =
   {
     env   = "cave",
     prob  = 25,
@@ -805,7 +805,7 @@ TAK4.ROOM_THEMES =
     naturals = { ROCK1_1 = 40, ROCK0_1 = 25, ROCKS21_1 = 20 },
   },
 
-  q2city_park =
+  ["4TAKcity_park"] =
   {
     env   = "park",
     prob  = 35,
@@ -817,7 +817,7 @@ TAK4.ROOM_THEMES =
     naturals = { GRASS1_2 = 50, ROCKS19_1 = 20, ROCK1_1 = 15 },
   },
 
-  q2city_park_plaza =
+  ["4TAKcity_park_plaza"] =
   {
     env   = "park",
     prob  = 25,
@@ -830,9 +830,16 @@ TAK4.ROOM_THEMES =
   },
 }
 
--- natural wall materials for outdoor zones, if a room theme did not
--- define its own set
-for _, info in pairs(TAK4.ROOM_THEMES) do
+-- Keep raised porches on constructed surfaces even in grassy parks.
+local porches = {
+  ["4TAKbase"]       = { FLOOR3_1=40, FLOOR3_2=20, FLAT1_2=25 },
+  ["4TAKindustrial"] = { FLOOR3_7=40, FLORR1_1=25, FLORR2_5=35 },
+  ["4TAKcity"]       = { FLOOR2_2=40, DFLOOR1_1=30, DFLOOR2_1=35 },
+}
+for name, info in pairs(TAK4.ROOM_THEMES) do
+  if info.env == "outdoor" or info.env == "park" then
+    info.porch_floors = assert(porches[name:match("^([^_]+)_")], name)
+  end
   if not info.naturals then
     info.naturals = { ROCK1_1 = 40, ROCKS24_2 = 25, GRASS1_4 = 15 }
   end
@@ -840,7 +847,7 @@ end
 
 --------------------------------------------------------------------
 
-OB_THEMES["q2base"] =
+OB_THEMES["4TAKbase"] =
 {
   label = _("Base"),
   game = "4TAK",
@@ -850,7 +857,7 @@ OB_THEMES["q2base"] =
   mixed_prob = 90,
 }
 
-OB_THEMES["q2industrial"] =
+OB_THEMES["4TAKindustrial"] =
 {
   label = _("Industrial"),
   game = "4TAK",
@@ -860,7 +867,7 @@ OB_THEMES["q2industrial"] =
   mixed_prob = 70,
 }
 
-OB_THEMES["q2city"] =
+OB_THEMES["4TAKcity"] =
 {
   label = _("City"),
   game = "4TAK",

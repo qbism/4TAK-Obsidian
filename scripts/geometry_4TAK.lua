@@ -140,7 +140,7 @@ end
 
 -- Stable choices per room and functional area, independent of encounter RNG.
 local function finish(LEVEL,area,group,variant)
-  local palette = TAK4.FINISHES[LEVEL.theme_name] or TAK4.FINISHES.q2base
+  local palette = TAK4.FINISHES[LEVEL.theme_name] or TAK4.FINISHES["4TAKbase"]
   local list = palette[group]
   local R = area.room
   local index = (R and R.id or 0)*5 + (variant or 0)
@@ -216,7 +216,7 @@ local function build_wall(LEVEL, area, w)
     return v,u
   end
 
-  local prefix = ({q2city="tak4_city_", q2industrial="tak4_ind_"})[LEVEL.theme_name] or "tak4_base_"
+  local prefix = ({["4TAKcity"]="tak4_city_", ["4TAKindustrial"]="tak4_ind_"})[LEVEL.theme_name] or "tak4_base_"
   local function placement(u1,u2, d1,d2, z)
     local x1,y1 = point(u1,d1)
     local x2,y2 = point(u2,d2)

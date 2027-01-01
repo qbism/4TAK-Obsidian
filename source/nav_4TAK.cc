@@ -109,7 +109,7 @@ bool WriteFile(const std::string &filename)
     // node ids and per-node link indices are 16 bit in the file
     if (nodes.size() > 32767 || total_links > 32767)
     {
-        LogPrint("NAV: too large (%d nodes, %d links), skipping\n", static_cast<int>(nodes.size()), total_links);
+        LogPrint("NAV WARNING: %s too large (%d nodes, %d links), skipping\n", filename.c_str(), static_cast<int>(nodes.size()), total_links);
         return false;
     }
 
@@ -117,7 +117,7 @@ bool WriteFile(const std::string &filename)
 
     if (!fp)
     {
-        LogPrint("NAV: cannot create %s\n", filename.c_str());
+        LogPrint("NAV WARNING: cannot create %s\n", filename.c_str());
         return false;
     }
 

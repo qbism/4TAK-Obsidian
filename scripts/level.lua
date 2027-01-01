@@ -2708,13 +2708,15 @@ function Level_build_it(LEVEL, SEEDS)
         -- several full generations on rerolls (looks like the
         -- constructor ignoring a 1-map request in the GUI preview)
         local hard = (not lm.reachable) or lm.bypass > 0
-        local over_budget = LEVEL._tak4_t0 and (os.clock() - LEVEL._tak4_t0) > 30
-        if attempt >= 3 or not hard or over_budget then
-          -- retries exhausted (or soft-only): demote to a warning
+        if not hard then
           gui.property("tak4_check_layout_warn", table.concat(lm.reasons, "; "))
           gui.printf("4TAK layout metrics failing after %d attempts: accepting with warning (%s)\n",
             attempt, table.concat(lm.reasons, "; "))
         else
+          -- A broken quest graph cannot be fixed by rendering geometry.
+          -- If the outer retry budget runs out, EndLevel rejects it.
+          gui.property("tak4_check_reject_layout", table.concat(lm.reasons, "; "))
+          gui.printf("NAV WARNING: %s attempt=%d layout: %s\n",LEVEL.name,attempt+1,table.concat(lm.reasons, "; "))
           LEVEL.is_dead = true
           LEVEL.dead_reason = "layout metrics: " .. table.concat(lm.reasons, "; ") .. "\n"
           gui.printf("4TAK layout reroll: %s", LEVEL.dead_reason)
@@ -2746,19 +2748,17 @@ function Level_build_it(LEVEL, SEEDS)
     TAK4_patch_floors(LEVEL)
     tak4_stage("navigation", function() NavTAK4_build(LEVEL) end)
 
-    -- Exit node isolated in its own nav component (terrain node
-    -- fragmentation): reroll like other layout failures, demoting
-    -- to a warning once retries are exhausted.
-    if LEVEL.tak4_nav_exit_isolated and not LEVEL.is_procedural_gotcha then
+    -- Preserve the final failed attempt for inspection. The exporter
+    -- rejects progression errors independently of optional strict checks.
+    if LEVEL.tak4_progression_error then
       local attempt = LEVEL.tak4_retry or 0
       local over_budget = LEVEL._tak4_t0 and (os.clock() - LEVEL._tak4_t0) > 30
-      if attempt >= 3 or over_budget then
-        gui.property("tak4_check_layout_warn", "exit isolated in nav graph after retries")
-        gui.printf("4TAK nav exit isolated after %d attempts: accepting with warning\n", attempt)
+      if attempt >= 3 or over_budget or LEVEL.is_procedural_gotcha then
+        gui.printf("4TAK progression failed: %s: %s\n", LEVEL.name, LEVEL.tak4_progression_error)
       else
         LEVEL.is_dead = true
-        LEVEL.dead_reason = "nav exit isolated (layout reroll)\n"
-        gui.printf("4TAK layout reroll: nav exit isolated\n")
+        LEVEL.dead_reason = "progression: "..LEVEL.tak4_progression_error.."\n"
+        gui.printf("4TAK layout reroll: %s", LEVEL.dead_reason)
         return "runt"
       end
     end
@@ -2965,7 +2965,10 @@ function Level_make_level(LEV)
     else
       coverage_target = coverage_target * 0.75
       LEVEL = table.copy(LEV)
-      if GAME.format == "4TAK" then LEVEL.tak4_retry = retry_counter end
+      if GAME.format == "4TAK" then
+        LEVEL.tak4_retry = retry_counter
+        LEVEL._tak4_t0 = t0
+      end
       SEEDS = Seed_init(LEVEL)
       gui.printf("RETRYING MAP " .. LEVEL.name)
       gui.reseed_rng(gui.random_int())

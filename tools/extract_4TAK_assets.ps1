@@ -1,6 +1,6 @@
 # Extract the loose assets q2tool needs from a 4TAK baseq2 install.
 #
-#   pwsh -File tools/extract_tak4_assets.ps1 -Baseq2 C:\Users\PC\4TAK\baseq2 -OutDir build\q2assets
+#   pwsh -File tools/extract_4TAK_assets.ps1 -Baseq2 C:\Users\PC\4TAK\baseq2 -OutDir build\4TAKassets
 #
 # q2tool does not read assets from .pak files, so textures and the
 # lighting colormap must exist as loose files in the basedir.

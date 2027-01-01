@@ -77,6 +77,12 @@ round, before that key is granted. The planner prefers the highest eligible
 floor and the original quest. It retains the original position if no safe
 candidate exists. Navigation then starts with empty inventory and verifies
 progression again, including an independent exit check withholding each key.
+The generator no longer creates emergency teleporters for unreachable rooms
+or isolated stair approaches. Legacy logs distinguish direct and repaired
+reachability; both counts now describe the same graph. Progression failures
+block packaging even when strict navigation is off. Check `NAV WARNING:`
+and `NAVBRIDGE` for the affected room and coordinates. A disconnected
+sample alone does not establish whether the player can see that geometry.
 
 ### Regression and dedicated-server movement checks
 
@@ -89,7 +95,8 @@ log and run `node tools/4TAKbrush/check_storeys.js <map> <LOGS.txt>`.
 Append `--floors=N`, `--key` or `--crossing` to require a particular result.
 This samples exported world solids on every floor, across each flight,
 landing and doorway, and checks per-room navigation counts. Use q2tool BSP
-for leaks. For a compiled `Deanship` fixture with the default four floors:
+for leaks. For a compiled four-floor fixture whose final attempt logged both
+`4TAK crossing:` and `4TAK upstairs key:`:
 
 ```powershell
 $maps = 'path\to\leakcheck_build\maps'
@@ -223,7 +230,10 @@ exported pickup XY on the expected floor. The crossing has its own start.
 | Freight | 6 | 414 | 41 | Yellow key detour |
 | Freight | 16 | 1294 | 121 | Yellow key detour; 460/460 upper nodes reachable |
 
-The 16-floor run uses sparse navigation with explicit stair landing nodes.
+The original `Deanship` crossing is conditional: a coverage reroll can
+replace it with a four-floor tower and no crossing. Use the final attempt's
+log to select the checks. The 16-floor run uses sparse navigation with
+explicit stair landing nodes.
 Both Freight runs flagged a buried infantry spawn outside the tower and an
 avoidable fraction of 0.66. Highbay also reported a layout metric warning.
 

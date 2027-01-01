@@ -1,9 +1,9 @@
 # Validate a generated 4TAK multi-map pack.
 #
-#   pwsh -File tools/check_tak4_pack.ps1 -PackDir build\q2pack_build\maps
+#   pwsh -File tools/check_4TAK_pack.ps1 -PackDir build\4TAKpack_build\maps
 
 param(
-  [string]$PackDir = 'build\q2pack_build\maps'
+  [string]$PackDir = 'build\4TAKpack_build\maps'
 )
 
 $ErrorActionPreference = 'Stop'

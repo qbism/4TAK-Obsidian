@@ -3255,7 +3255,13 @@ function Room_floor_ceil_heights(LEVEL, SEEDS)
       end
 
       if R.is_outdoor then
-        if R.theme.porch_floors then
+        if GAME.format == "4TAK" and R.theme.porch_floors then
+          -- Material selection must not perturb the seeded layout stream.
+          local key = table.concat({gui.seed_key(), LEVEL.id, "porch", A.name}, ":")
+          A.porch_floor_mat = rand.with_stream(key, function()
+            return rand.key_by_probs(R.theme.porch_floors)
+          end)
+        elseif R.theme.porch_floors then
           A.porch_floor_mat = rand.key_by_probs(R.theme.porch_floors)
         else
           gui.printf(LEVEL.theme_name .. " NEEDS A PORCH_FLOORS table BADLY!!!111\n")

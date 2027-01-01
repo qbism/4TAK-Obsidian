@@ -17,13 +17,13 @@ function TAK4.get_levels()
   {
     ep_index = 1,
     name     = "unit1",
-    theme    = "q2base",
+    theme    = "4TAKbase",
     levels   = {},
   }
 
   GAME.episodes = { EPI }
 
-  local theme_order = { "q2base", "q2industrial", "q2city" }
+  local theme_order = { "4TAKbase", "4TAKindustrial", "4TAKcity" }
 
   for map = 1, MAP_NUM do
     local theme_name = theme_order[((map - 1) % #theme_order) + 1]

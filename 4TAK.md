@@ -91,7 +91,7 @@ Doom beamed inset, fan and computer wall sets. The assets here are native
    {
      template = "TAK4_Kit_Strip", file = "architecture/service.map",
      prob = 30, height = 112, mount = 24, env = "building",
-     preferred_theme = "q2industrial",
+     preferred_theme = "4TAKindustrial",
    }
    ```
 
@@ -217,6 +217,9 @@ Working end to end:
 - 4TAK 220 map-fab loader (`scripts/prefab_4TAK.lua`) and a starter fab library.
 - Native 4TAK level planner and three 4TAK themes: Base, Industrial, City
   (`games/4TAK/levels.lua`, `themes.lua`, `materials.lua`).
+  Their IDs are `4TAKbase`, `4TAKindustrial` and `4TAKcity`. Existing
+  configuration files using the old theme names are translated on load.
+  Each theme supplies weighted `porch_floors` for outdoor and park rooms.
 - Coop population: extra monsters carry `SPAWNFLAG_COOP_ONLY` (0x4000), plus
   four coop starts and built-in 4TAK coop health scaling.
 - Keyed doors (`door_key` on `func_door`) and a basic `func_plat` lift.
@@ -240,21 +243,29 @@ Working end to end:
   Check `phase=done` before using the output: a failed validation leaves any
   previous PAK in place and keeps the new build directory for diagnosis.
   No PowerShell or Node installation is needed for these checks.
-- Before packaging, `source/tak4_checks.h` checks exported starts, pickups,
+- Before packaging, `source/4TAK_checks.h` checks exported starts, pickups,
   generated key chains, known brush models, targets, hub flags, planned
   forward exits and reachability across the pack. Structural errors block
   packaging. Fewer than three co-op starts, repeated consuming locks,
-  unresolved ordinary targets and access pad repairs produce warnings.
+  and unresolved ordinary targets produce warnings. Failed validation skips
+  q2tool for that map. A missing required key fails validation; the exporter
+  never creates a replacement beside the door.
   Map-only exports still work when `TAK4_BASEDIR` is unset.
 - `scripts/nav_4TAK.lua` repeats the final walk graph search with each lock
-  key withheld separately. Unmapped goals, unreachable keys or exit,
-  possible bypasses, quest failures and unreachable upper nodes warn by
-  default. Set `$env:TAK4_STRICT_NAV='1'` before launching to make those
-  findings fatal. Optional locks can legitimately allow an alternate route.
+  key withheld separately. Unmapped starts or exits, unreachable required
+  keys or exits, bypassable required locks and failed quest progression
+  block packaging after the retry budget. A failed layout can be rejected
+  before architecture and encounters. **Strict Nav Checks** or
+  `$env:TAK4_STRICT_NAV='1'` additionally rejects other validation issues
+  such as disconnected upper stairs or an inaccessible elevated crossing.
+  Search the build console or `LOGS.txt` for `NAV WARNING:` (map, attempt,
+  room and sample coordinates) and `NAVBRIDGE` (failed local connections).
+  A fragmented room may still be reachable. The generator does not add
+  emergency access teleporters; planned teleporters remain available.
   Navigation approximates pickup positions and does not model consumption,
   moving machinery timing or players blocking each other.
-- Keep `tools/check_tak4_map.ps1` for independent checks and co-op monster
-  counts, `tools/check_tak4_pack.ps1` for existing compiled packs and the
+- Keep `tools/check_4TAK_map.ps1` for independent checks and co-op monster
+  counts, `tools/check_4TAK_pack.ps1` for existing compiled packs and the
   `tools/4TAKbrush` utilities for specialized geometry and texture checks.
 - 4TAK data ported from Oblige 4.28 (`games/4TAK/legacy_*.lua`): the full
   base-game material set, monsters, weapons, pickups, entities and parameters.
@@ -381,8 +392,8 @@ with a warning.
 The manual helper still works for extracting somewhere else:
 
 ```
-pwsh -File tools/extract_tak4_assets.ps1 -Baseq2 C:\Users\PC\4TAK\baseq2 -OutDir build\q2assets
-$env:TAK4_BASEDIR = "$PWD\build\q2assets"
+pwsh -File tools/extract_4TAK_assets.ps1 -Baseq2 C:\Users\PC\4TAK\baseq2 -OutDir build\4TAKassets
+$env:TAK4_BASEDIR = "$PWD\build\4TAKassets"
 ```
 
 Very large maps can overflow q2tool's default thread stack. Patch a copy of
@@ -609,7 +620,7 @@ Use `door_key` on a sliding door prefab. The exporter uses the final door bounds
 - Map check:
 
 ```
-tools/check_tak4_map.ps1 -Map build/q2out/maps/4TAK_01.map
+tools/check_4TAK_map.ps1 -Map build/4TAKout/maps/4TAK_01.map
 ```
 
 - Engine smoke test: copy the BSP into a mod folder and run

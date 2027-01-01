@@ -74,6 +74,10 @@ local LINK_DISABLED = 64
 
 function NavTAK4_build(LEVEL)
   gui.nav_begin()
+  local function warn(fmt,...)
+    gui.printf("NAV WARNING: %s attempt=%d %s\n", LEVEL.name,
+      (LEVEL.tak4_retry or 0)+1, string.format(fmt,...))
+  end
 
   local total_seeds = SEED_W * SEED_H
 
@@ -1121,7 +1125,7 @@ function NavTAK4_build(LEVEL)
           end
 
           if not best_a then
-            gui.printf("NAV: mezzanine %s ring bridging stuck (%d components, %d ring nodes)\n",
+            warn("mezzanine %s ring bridging stuck (%d components, %d ring nodes)",
               tostring(MEZ.name), cid, ring_count)
             break
           end
@@ -1197,7 +1201,7 @@ function NavTAK4_build(LEVEL)
         end
         if not linked_top then
           nav_diag.topfail = nav_diag.topfail + 1
-          gui.printf("NAV: mezzanine %s stair dir=%d top step at %.0f,%.0f,%.0f found no walkable ring link (%d candidates)\n",
+          warn("mezzanine %s stair dir=%d top step at %.0f,%.0f,%.0f found no walkable ring link (%d candidates)",
             tostring(MEZ.name), dir, N.x, N.y, N.z, #cands)
         end
       end
@@ -1222,6 +1226,8 @@ function NavTAK4_build(LEVEL)
           add_link(best,stair_nodes[1],LINK_WALK,0)
         else
           nav_diag.botfail = nav_diag.botfail+1
+          warn("%s missing landing from %s at %.0f,%.0f,%.0f",
+            MEZ.name,MEZ.connector.from.name,foot.x,foot.y,foot.z)
         end
       elseif steps > 0 then
         local bottom = stair_nodes[1]
@@ -1267,7 +1273,7 @@ function NavTAK4_build(LEVEL)
 
         if not linked_bottom then
           nav_diag.botfail = nav_diag.botfail + 1
-          gui.printf("NAV: mezzanine %s stair dir=%d bottom step at %.0f,%.0f,%.0f found no walkable lower link (%d candidates)\n",
+          warn("mezzanine %s stair dir=%d bottom step at %.0f,%.0f,%.0f found no walkable lower link (%d candidates)",
             tostring(MEZ.name), dir, N.x, N.y, N.z, #candidates)
         end
       end
@@ -1608,184 +1614,9 @@ function NavTAK4_build(LEVEL)
   for _ in pairs(LEVEL.rooms) do room_total = room_total + 1 end
   for _ in pairs(reached_rooms) do room_reached = room_reached + 1 end
 
-  -- Access fallback: connect unreached rooms with two-way teleporters.
-  -- Rooms behind a locked frontier are left to the key/softlock report.
-  local locked_frontier = {}
-  for _, C in pairs(LEVEL.conns or {}) do
-    if C.lock and C.R1 and C.R2 and (reached_rooms[C.R1] ~= reached_rooms[C.R2]) then
-      local to = reached_rooms[C.R1] and C.R2 or C.R1
-      locked_frontier[to] = true
-    end
-  end
-
-  local fix_count = 0
-  local repaired = {}
-
-  -- Land one walk link away from the reverse pad. Spawning inside the
-  -- reverse trigger would send a player straight back.
-  local function landing(id)
-    local N = nodes[id]
-    if N.pad or N.mezz or not N.area or N.area.mode ~= "floor" then return end
-    for _,E in ipairs(edges[id] or {}) do
-      local M = nodes[E.to]
-      if E.type == LINK_WALK and M.area == N.area and not M.pad and not M.mezz and M.z == N.z and
-         (M.x-N.x)^2+(M.y-N.y)^2 >= 96^2 and link_ok(id,E.to) then
-        return E.to
-      end
-    end
-  end
-
-  local function add_access_teleporter(a, b, n)
-    local A, B = nodes[a], nodes[b]
-    if not A or not B then return end
-
-    local src = "tak4_fix_" .. n .. "_src"
-    local dst = "tak4_fix_" .. n .. "_dst"
-
-    local function pad(id,dest,reverse,target)
-      local N,arrival = nodes[id],nodes[dest]
-      N.pad,arrival.pad = true,true
-      -- Holding forward across the teleport should lead off the landing,
-      -- not straight into the return pad.
-      local dx,dy = arrival.x-reverse.x,arrival.y-reverse.y
-      for _,E in ipairs(edges[dest] or {}) do
-        local M = nodes[E.to]
-        if M ~= reverse and M.area == arrival.area and E.type == LINK_WALK and
-           (M.x-arrival.x)*dx + (M.y-arrival.y)*dy >= 0 then
-          dx,dy = M.x-arrival.x,M.y-arrival.y
-          break
-        end
-      end
-      raw_add_entity({id="misc_teleporter",x=N.x,y=N.y,z=N.z+24,target=target})
-      raw_add_entity({id="misc_teleporter_dest",x=arrival.x,y=arrival.y,
-                      z=arrival.z+24,targetname=target,angle=geom.calc_angle(dx,dy)})
-      gui.nav_add_link(id,dest,LINK_TELEPORT,0)
-      edges[id] = edges[id] or {}
-      table.insert(edges[id],{to=dest,type=LINK_TELEPORT})
-    end
-    local from_a,from_b = landing(b),landing(a)
-    pad(a,from_a,B,dst)
-    pad(b,from_b,A,src)
-  end
-
-  local direct_seen = seen
-  for _, R in ipairs(LEVEL.rooms) do
-    if not reached_rooms[R] and not locked_frontier[R] then
-      local first
-
-      -- Prefer the largest connected floor, away from the stairs.
-      local comp,sizes = components_of()
-      for _,id in ipairs(nodes_by_room[R] or {}) do
-        if landing(id) and (not first or sizes[comp[id]] > sizes[comp[first]]) then
-          first = id
-        end
-      end
-
-      if first then
-        local N = nodes[first]
-        local best, best_d
-
-        for id in pairs(seen) do
-          local M = nodes[id]
-          -- A repair link must never skip a quest boundary or secret gate.
-          if not M.room or M.room.quest ~= R.quest or R.is_secret or M.room.is_secret or
-             not landing(id) then goto skip end
-          local d = (M.x - N.x) ^ 2 + (M.y - N.y) ^ 2
-          if not best_d or d < best_d then best_d = d; best = id end
-          ::skip::
-        end
-
-        if best then
-          fix_count = fix_count + 1
-          add_access_teleporter(best, first, fix_count)
-          table.insert(repaired, tostring(R.name))
-
-          gui.printf("NAV: added access teleporter to %s\n", tostring(R.name))
-          -- One landing can reconnect a whole branch, including keys.
-          -- Recheck before adding another pair to a now reachable room.
-          seen = flood_from_start(false)
-          for id in pairs(seen) do
-            local room = nodes[id].room
-            if room then reached_rooms[room] = true end
-          end
-        end
-      end
-    end
-  end
-
-  -- mezzanine islands: upper floors whose stair foot linked only
-  -- to a lower-floor island (terrain fragmentation) get their own
-  -- access pad to the foot's component
-  if next(mezz_nodes) then
-    local seen2 = flood_from_start(false)
-    for _, MEZ in ipairs(LEVEL.mezzanines or {}) do
-      local any_unreached = false
-      for id, M in pairs(mezz_nodes) do
-        if M == MEZ and not seen2[id] then any_unreached = true ; break end
-      end
-
-      if any_unreached then
-        -- destination: lower node linked from the lowest stair node
-        local foot, dest
-        for id, M in pairs(mezz_nodes) do
-          if M == MEZ and not nodes[id].ring then
-            if not foot or nodes[id].z < nodes[foot].z then foot = id end
-          end
-        end
-        if foot then
-          -- BFS over the foot's component for a node with a landing
-          local bfs_seen = { [foot] = true }
-          local queue = { foot }
-          local head = 1
-          while head <= #queue and not dest do
-            local id = queue[head]; head = head + 1
-            for _, E in ipairs(edges[id] or {}) do
-              if not bfs_seen[E.to] then
-                bfs_seen[E.to] = true
-                if not nodes[E.to].mezz and landing(E.to) then dest = E.to ; break end
-                table.insert(queue, E.to)
-              end
-            end
-          end
-        end
-
-        if dest then
-          local N = nodes[dest]
-          local best, best_d
-          for id in pairs(seen2) do
-            local M = nodes[id]
-            if M.room and M.room.quest == N.room.quest and not M.mezz
-            and not N.room.is_secret and not M.room.is_secret
-            and landing(id) then
-              local d = (M.x - N.x) ^ 2 + (M.y - N.y) ^ 2
-              if not best_d or d < best_d then best_d = d; best = id end
-            end
-          end
-
-          if best then
-            fix_count = fix_count + 1
-            add_access_teleporter(best, dest, fix_count)
-            table.insert(repaired, tostring(MEZ.name))
-            gui.printf("NAV: added access teleporter to %s island\n", tostring(MEZ.name))
-            seen2 = flood_from_start(false)
-          end
-        end
-      end
-    end
-  end
-
+  -- Only authored connections participate in progression. Report islands
+  -- at their actual location instead of spawning emergency teleporters.
   gui.nav_finish()
-  if fix_count > 0 then
-    have_key = {}
-    seen = flood_from_start(true)
-    reached_count, reached_rooms = table.size(seen), {}
-    for id in pairs(seen) do
-      local R = nodes[id].room
-      if R then reached_rooms[R] = true end
-    end
-    room_reached = table.size(reached_rooms)
-    reached_exit = (exit_node and seen[exit_node]) or (not exit_node and reached_rooms[LEVEL.exit_room])
-  end
   if LEVEL.exit_room and not reached_exit then
     gui.printf("NAV REACHABILITY WARNING: exit room %s not reached (%d/%d nodes, %d/%d rooms)\n",
       tostring(LEVEL.exit_room.name), reached_count, num_nodes, room_reached, room_total)
@@ -1816,7 +1647,7 @@ function NavTAK4_build(LEVEL)
     end
 
     if #frontier > 0 then
-      gui.printf("  frontier: %s\n", table.concat(frontier, ", ", 1, math.min(#frontier, 8)))
+      gui.printf("  frontier: %s\n", table.concat(frontier, ", "))
     end
   else
     gui.printf("NAV REACHABILITY: exit reachable (%d/%d nodes, %d/%d rooms)\n",
@@ -1847,33 +1678,54 @@ function NavTAK4_build(LEVEL)
     end
     if blocked > 0 then table.insert(issues, "freight shaft obstructed at "..blocked.." samples") end
   end
-  if LEVEL.tak4_quest_reachable == false then table.insert(issues, "quest graph blocks exit") end
-  if not start_node then table.insert(issues, "unmapped start") end
-  if not exit_node then table.insert(issues, "unmapped exit")
-  elseif not reached_exit then table.insert(issues, "exit unreachable") end
+  local progression = {}
+  local layout = LEVEL.tak4_layout_metrics
+  if LEVEL.tak4_quest_reachable == false or (layout and not layout.reachable) then
+    table.insert(progression, "quest graph blocks exit")
+  end
+  if layout and layout.bypass > 0 then
+    table.insert(progression, layout.bypass.." bypassable quest locks")
+  end
+  if not start_node then table.insert(progression, "unmapped start") end
+  if not exit_node then table.insert(progression, "unmapped exit")
+  elseif not reached_exit then table.insert(progression, "exit unreachable") end
   for k in pairs(required) do table.insert(key_list, k) end
   table.sort(key_list)
   for _, k in ipairs(key_list) do
     gui.property("tak4_check_lock_" .. k, k)
-    if not have_key[k] then table.insert(issues, "unreachable key " .. k) end
-    if reached_exit and exit_node and flood_from_start(false, k)[exit_node] then
-      table.insert(issues, "exit reachable without " .. k)
+    if not have_key[k] then
+      table.insert(progression, "unreachable key " .. k)
+      for id,items in pairs(key_nodes) do
+        if table.has_elem(items,k) then
+          local N = nodes[id]
+          warn("unreachable key %s in %s at %.0f,%.0f,%.0f",k,
+            (N.storey or N.room).name,N.x,N.y,N.z)
+        end
+      end
     end
+    if reached_exit and exit_node and flood_from_start(false, k)[exit_node] then
+      table.insert(progression, "exit reachable without " .. k)
+    end
+  end
+
+  if #progression > 0 then
+    LEVEL.tak4_progression_error = table.concat(progression, "; ")
+    gui.property("tak4_check_progression", LEVEL.tak4_progression_error)
+    warn("progression: %s", LEVEL.tak4_progression_error)
   end
 
   local upper = ""
   if LEVEL.storeys then
     for _,room in ipairs(LEVEL.storeys.rooms) do
-      local total, reached, direct = 0,0,0
+      local total, reached = 0,0
       for id in pairs(mezz_nodes) do
         if nodes[id].storey == room then
           total = total+1
           if seen[id] then reached = reached+1 end
-          if direct_seen[id] then direct = direct+1 end
         end
       end
       gui.printf("NAV: %s reachable %d/%d direct, %d/%d final, entities=%d\n",
-        room.name,direct,total,reached,total,room.entities or 0)
+        room.name,reached,total,reached,total,room.entities or 0)
       if total == 0 or reached < total then
         table.insert(issues,"inaccessible "..room.name)
       end
@@ -1895,26 +1747,15 @@ function NavTAK4_build(LEVEL)
       end
     end
   end
-  -- second pass now that the access teleporters exist in the graph,
-  -- used to prove the mezzanine upper floors can be reached from start
   if next(mezz_nodes) then
-    local final_seen = seen
-
-    local total, direct, final = 0, 0, 0
+    local total, final = 0, 0
 
     for id in pairs(mezz_nodes) do
       total = total + 1
-      if direct_seen[id] then direct = direct + 1 end
-      if final_seen[id] then final = final + 1 end
+      if seen[id] then final = final + 1 end
     end
 
-    if final > direct then
-      gui.printf("NAV: mezzanine upper nodes reachable from start: %d/%d direct, %d/%d after access fixes\n",
-        direct, total, final, total)
-    else
-      gui.printf("NAV: mezzanine upper nodes reachable from start: %d/%d\n",
-        final, total)
-    end
+    gui.printf("NAV: mezzanine upper nodes reachable from start: %d/%d\n", final, total)
 
     for _, MEZ in ipairs(LEVEL.mezzanines or {}) do
       local t, r = 0, 0
@@ -1922,7 +1763,7 @@ function NavTAK4_build(LEVEL)
       for id, M in pairs(mezz_nodes) do
         if M == MEZ then
           t = t + 1
-          if final_seen[id] then r = r + 1 end
+          if seen[id] then r = r + 1 end
         end
       end
 
@@ -1938,18 +1779,25 @@ function NavTAK4_build(LEVEL)
   -- clearance/bridging audit diagnostics (only emitted on problems)
   do
     local allcomp = components_of()
-    local roomcomps = {}
+    local roomcomps, sample = {}, {}
     for id, N in pairs(nodes) do
       if N.room then
         roomcomps[N.room] = roomcomps[N.room] or {}
         roomcomps[N.room][allcomp[id]] = true
+        if not seen[id] and (not sample[N.room] or id < sample[N.room]) then
+          sample[N.room] = id
+        end
       end
     end
     local fragrooms = 0
-    for _, set in pairs(roomcomps) do
-      local n = 0
-      for _ in pairs(set) do n = n + 1 end
+    for _,R in ipairs(LEVEL.rooms) do
+      local n = table.size(roomcomps[R] or {})
       if n > 1 then fragrooms = fragrooms + 1 end
+      if not reached_rooms[R] or n > 1 then
+        local N = nodes[sample[R]]
+        local pos = N and string.format(" unreachable node=%.0f,%.0f,%.0f",N.x,N.y,N.z) or ""
+        warn("%s %s components=%d%s",R.name,reached_rooms[R] and "fragmented" or "unreachable",n,pos)
+      end
     end
     local nlinks = 0
     for _, lst in pairs(edges) do nlinks = nlinks + #lst end
@@ -1967,14 +1815,11 @@ function NavTAK4_build(LEVEL)
 
   local result = not exit_node and "unmapped" or (reached_exit and "reachable" or "blocked")
   ArcTAK4_quality(LEVEL,{rooms=room_reached/math.max(1,room_total),
-    nodes=reached_count/math.max(1,num_nodes), repairs=fix_count,issues=#issues,
-    complete=start_node and exit_node and reached_exit and LEVEL.tak4_quest_reachable ~= false})
+    nodes=reached_count/math.max(1,num_nodes), repairs=0,issues=#issues+#progression,
+    complete=#progression==0})
   gui.property("tak4_check_summary", string.format(
-    "exit %s, nodes %d/%d, rooms %d/%d%s, lock keys [%s], access pairs %d%s%s",
-    result, reached_count, num_nodes, room_reached, room_total, upper, table.concat(key_list, ", "), fix_count, LEVEL._tak4_navdiag or "", LEVEL._tak4_sky_diag or ""))
-  -- signal Level_build_it to reroll layouts whose exit node ended
-  -- up in a disconnected nav component (terrain fragmentation)
-  if exit_node and not reached_exit then LEVEL.tak4_nav_exit_isolated = true end
+    "exit %s, nodes %d/%d, rooms %d/%d%s, lock keys [%s]%s%s",
+    result, reached_count, num_nodes, room_reached, room_total, upper, table.concat(key_list, ", "), LEVEL._tak4_navdiag or "", LEVEL._tak4_sky_diag or ""))
+  for _,issue in ipairs(issues) do warn("%s",issue) end
   if #issues > 0 then gui.property("tak4_check_issue", table.concat(issues, "; ")) end
-  if #repaired > 0 then gui.property("tak4_check_repairs", table.concat(repaired, ", ")) end
 end

@@ -1121,3 +1121,136 @@ function Fab_check_clearance(fab, min_width, min_height)
 
   return width >= min_width, width
 end
+
+----------------------------------------------------------------
+--  SHARED 4TAK LIGHTING HELPERS (base rooms + story chunks)
+----------------------------------------------------------------
+-- Bounded selection/emission path used by base layout/render and by the
+-- story renderer's ceiling content. It preserves the original base
+-- prefab lottery/RNG order while avoiding a second copy of the 4TAK
+-- ceiling-fixture replacement, flush anchoring and dynamic-light logic.
+
+TAK4_LIGHT = TAK4_LIGHT or {}
+
+-- Resolve the geometry prefab actually emitted for a point light. 4TAK
+-- light prefabs become the native ceiling fixture while keeping the
+-- chosen light colour.
+function TAK4_LIGHT.resolve(def)
+  if type(def) ~= "table" then return nil end
+  local fixture_color
+  local resolved = def
+  if GAME.format == "4TAK" and def.kind == "light" and
+     type(def.file) == "string" and def.file:match("^light/4TAK_light") then
+    fixture_color = def.light_color
+    resolved = PREFABS.TAK4_Ceiling_Twin or def
+  end
+  return resolved, fixture_color
+end
+
+-- Local top (z2) of a ceiling fixture. Memoized on the def because the
+-- prefab bbox is only known after loading the fab geometry.
+function TAK4_LIGHT.fixture_local_top(def)
+  if type(def) ~= "table" then return 0 end
+  if def._ceil_top ~= nil then return def._ceil_top end
+  local top = 0
+  if def.file then
+    local fab
+    if string.match(def.file, "%.map$") then
+      fab = Fab_load_map(def)
+    else
+      fab = Fab_load_wad(def)
+    end
+    if fab and fab.bbox then top = fab.bbox.z2 or 0 end
+  end
+  def._ceil_top = top
+  return top
+end
+
+-- Build the shared point-light selection request. Colour is always drawn
+-- from LEVEL.light_group first (preserving the historical RNG call order)
+-- and cleared again when opts.color_policy == "clear_only".
+function TAK4_LIGHT.reqs(LEVEL, R, opts)
+  opts = opts or {}
+  local floor_h = opts.floor_h or (R and R.floor_h) or 0
+  local ceil_h = opts.ceil_h or (R and R.ceil_h) or (floor_h + 128)
+  local reqs = {
+    kind = "light",
+    where = "point",
+    size = opts.size or 80,
+    height = opts.height or (ceil_h - floor_h),
+    env = opts.env or ((R and type(R.get_env) == "function" and R:get_env()) or "building"),
+  }
+  if LEVEL and type(LEVEL.light_group) == "table" and
+     next(LEVEL.light_group) ~= nil then
+    reqs.light_color = rand.key_by_probs(LEVEL.light_group)
+  end
+  local theme = R and R.theme
+  if theme and theme.theme_override then reqs.theme_override = theme.theme_override end
+  if opts.color_policy == "clear_only" then reqs.light_color = nil end
+  return reqs
+end
+
+function TAK4_LIGHT.select(LEVEL, R, opts)
+  opts = opts or {}
+  local reqs = TAK4_LIGHT.reqs(LEVEL, R, opts)
+  local def = Fab_pick(LEVEL, reqs, "none_ok")
+  if not def and opts.color_policy ~= "clear_only" then
+    reqs.light_color = nil
+    def = Fab_pick(LEVEL, reqs, "none_ok")
+  end
+  return def
+end
+
+-- Emit one ceiling fixture flush below ceil_h through the shared
+-- Fabricate/material/dynamic-light path. Returns the emitted record or nil.
+function TAK4_LIGHT.emit_ceiling(LEVEL, room, def, opts)
+  if type(def) ~= "table" then return nil end
+  opts = opts or {}
+  local x, y = opts.x, opts.y
+  local floor_h, ceil_h = opts.floor_h, opts.ceil_h
+  local ceil_mat = opts.ceil_mat or (room and room.ceil_mat)
+  if type(x) ~= "number" or type(y) ~= "number" or
+     type(ceil_h) ~= "number" then return nil end
+  local resolved, fixture_color = TAK4_LIGHT.resolve(def)
+  if resolved.z_fit then return nil end
+  local fixture_top = TAK4_LIGHT.fixture_local_top(resolved)
+  local anchor_z = ceil_h - fixture_top
+  if opts.require_headroom then
+    local min_anchor = (floor_h or (ceil_h - 160)) + 128
+    if anchor_z < min_anchor then return nil end
+  end
+  local skin = opts.skin or { ceil = ceil_mat }
+  local T = Trans.spot_transform(x, y, anchor_z, opts.dir or 2)
+  if GAME.format == "4TAK" and resolved == PREFABS.TAK4_Ceiling_Twin then
+    T.tak4_tint = fixture_color
+    T.tak4_throw = ceil_h - (floor_h or ceil_h - 160)
+  end
+  if PARAM.bool_dynamic_lights == 1 then
+    if resolved.kind == "light" and resolved.light_color ~= "none" then
+      local light_ent = {
+        x = x,
+        y = y,
+        z = anchor_z - 8,
+      }
+      local light_id_table =
+      {
+        red = 14998,
+        orange = 14997,
+        yellow = 14996,
+        blue = 14995,
+        green = 14994,
+        beige = 14993,
+        purple = 14992,
+        white = 14999,
+      }
+      if resolved.light_color then
+        light_ent.id = light_id_table[resolved.light_color]
+      end
+      raw_add_entity(light_ent)
+    end
+  end
+  Fabricate(LEVEL, room, resolved, T, { skin })
+  return { def = resolved, T = T, x = x, y = y, z = anchor_z,
+           ceil_h = ceil_h, floor_h = floor_h, fixture_top = fixture_top,
+           tint = fixture_color, resolved_from = def }
+end

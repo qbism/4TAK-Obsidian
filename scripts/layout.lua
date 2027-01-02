@@ -2388,66 +2388,34 @@ stderrf("Cages in %s [%s pressure] --> any_prob=%d  per_prob=%d\n",
 
 
   local function select_lamp_for_group(R, cg)
-    local reqs =
-    {
-      kind  = "light",
-      where = "point",
-
-      size  = 80,
-      height = cg.h - cg.max_floor_h,
-
-      env = R:get_env()
-    }
-
-    if LEVEL.light_group and not table.empty(LEVEL.light_group) then
-      reqs.light_color = rand.key_by_probs(LEVEL.light_group)
-    end
-
-    if R.theme.theme_override then
-      reqs.theme_override = R.theme.theme_override
-    end
-
-    local def = Fab_pick(LEVEL, reqs, "none_ok")
-
-    if not def then
-      reqs.light_color = nil
-      def = Fab_pick(LEVEL, reqs, "none_ok")
-    end
-
-    return def
+    return TAK4_LIGHT.select(LEVEL, R, {
+      floor_h = cg.max_floor_h,
+      ceil_h = cg.h,
+      size = 80,
+      mode = nil,
+      env = R:get_env(),
+    })
   end
 
 
-  -- select_lamp function that does not use ceil_groups
-  -- merge with select_lamp_for_group eventually?
+  -- select_lamp function that does not use ceil_groups (shares the bounded
+  -- TAK4_LIGHT request/pick helper while preserving the RNG order).
   local function select_lamp(A)
     local floor_h = A.floor_h or 0
     local ceil_h  = A.ceil_h or (floor_h + 128)
 
-    local reqs =
-    {
-      kind = "light",
-      where = "point",
-
+    local opts = {
+      floor_h = floor_h,
+      ceil_h = ceil_h,
       size = 80,
-      height = ceil_h - floor_h,
-
       env = "building",
     }
-
-    if LEVEL.light_group and not table.empty(LEVEL.light_group) then
-      reqs.light_color = rand.key_by_probs(LEVEL.light_group)
-    end
-
-    if A.room.theme.theme_override then
-      reqs.theme_override = A.room.theme.theme_override
-    end
 
     local def
 
     if (A.is_porch and not A.room.porch_light)
     or (A.mode == "liquid" and not A.room.liquid_light) then
-      def = Fab_pick(LEVEL, reqs, "none_ok")
+      def = TAK4_LIGHT.select(LEVEL, A.room, opts)
     end
 
     if A.is_porch and A.room.porch_light then
@@ -2457,8 +2425,8 @@ stderrf("Cages in %s [%s pressure] --> any_prob=%d  per_prob=%d\n",
     end
 
     if not def then
-      reqs.light_color = nil
-      def = Fab_pick(LEVEL, reqs, "none_ok")
+      opts.color_policy = "clear_only"
+      def = TAK4_LIGHT.select(LEVEL, A.room, opts)
     end
 
     return def

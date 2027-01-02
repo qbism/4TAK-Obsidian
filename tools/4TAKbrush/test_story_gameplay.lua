@@ -939,6 +939,286 @@ do
     rawset(_G, "rand", saved_rand)
   end
 
+  -- ---------------------------------------------------------------------
+  -- 7. Larger story prop kits: mixed sizes based on available footprint,
+  --    height/clearance/footprint guards, surface/dressing footprint
+  --    reservation for spot generation, and safe skip when no spot exists.
+  -- ---------------------------------------------------------------------
+  do
+    local G = assert(TAK4_STORY_GAMEPLAY, "story gameplay module missing")
+    local C = assert(TAK4_STORY_CONTEXT, "story context module missing")
+    local saved_fab_pick = Fab_pick
+    local saved_fabricate = Fabricate
+    local saved_prefabs = PREFABS
+    local saved_trans = Trans
+    local saved_rand = rawget(_G, "rand")
+    local saved_trace = type(gui) == "table" and gui.trace_ray or nil
+    local saved_printf = type(gui) == "table" and gui.printf or nil
+    local saved_w, saved_h = SEED_W, SEED_H
+    local saved_seed_size, saved_bx, saved_by = SEED_SIZE, BASE_X, BASE_Y
+
+    SEED_SIZE, BASE_X, BASE_Y = 128, 0, 0
+    GAME = { format = "4TAK", PICKUPS = {}, MONSTERS = {}, WEAPONS = {},
+      PLAYER_MODEL = {} }
+    PARAM = PARAM or {}
+    OB_CONFIG = OB_CONFIG or {}
+    if not table.empty then
+      table.empty = function(t) return t == nil or next(t) == nil end
+    end
+
+    local function make_seed(sx, sy)
+      local S = setmetatable({
+        sx = sx, sy = sy,
+        x1 = (sx - 1) * 128, y1 = (sy - 1) * 128,
+        x2 = sx * 128, y2 = sy * 128,
+        mid_x = (sx - 1) * 128 + 64, mid_y = (sy - 1) * 128 + 64,
+        edge = {}, z_spans = {},
+      }, { __index = SEED_CLASS })
+      S:set_base_area(nil)
+      return S
+    end
+    local grid = {}
+    SEED_W, SEED_H = 6, 4
+    for sx = 1, 6 do
+      grid[sx] = {}
+      for sy = 1, 4 do grid[sx][sy] = make_seed(sx, sy) end
+    end
+
+    local host = make_base("ROOM_60", { id = 60 })
+    local host_area = {
+      mode = "floor", floor_h = 0, ceil_h = 960, room = host,
+      is_closed_to_sky = function() return true end,
+    }
+    host.areas = { host_area }
+    host.theme = { name = "theme_kit", ceil_light_prob = 100 }
+    host.zone = { id = 10, name = "ZONE_KIT" }
+    host.main_tex = "wallx"
+    host.floor_mat = "floorx"
+    host.ceil_mat = "ceilx"
+    host.light_level = "dark"
+
+    local level = {
+      name = "KIT_TEST", rooms = { host }, areas = { host_area },
+      conns = {}, quests = {}, ids = {}, tak4_seeds = grid,
+      tak4_seed_w = 6, tak4_seed_h = 4,
+      storeys = { rooms = {}, links = {}, towers = {} },
+    }
+    TAK4_ROOMS.sync_story_collection(level)
+
+    local Rbig = ROOM_CLASS.new_story_record(level, {
+      id = 60, name = "STOREY_ROOM_60",
+    })
+    Rbig.is_story_room = true
+    Rbig.cells = {}
+    Rbig.host = host
+    Rbig.story_materials = { wall = "wallx", floor = "floorx", ceil = "ceilx" }
+    Rbig.theme = host.theme
+    Rbig.zone = host.zone
+    TAK4_ROOMS.set_story_fields(Rbig, {
+      story_index = 1, floor_h = 192, ceil_h = 336, ground_datum = 0,
+      slab_owner = Rbig, roof_owner = host,
+    })
+    Rbig.slab_owner = Rbig
+    Rbig.tak4_budget = { role = "gallery", cells = 8, units = 2,
+      items = 2, monsters = 3, secrets = 0, dressing = 5,
+      pressure = "medium", eligible = true }
+    Rbig.tak4_budget_used = { items = 0, monsters = 0, secrets = 0,
+      dressing = 0 }
+    for sx = 2, 5 do
+      for sy = 2, 3 do
+        local S = grid[sx][sy]
+        table.insert(Rbig.cells, {
+          sx = sx, sy = sy, sz = 1, room = Rbig, seed = S,
+          area = host_area, floor_h = 192, ceil_h = 336,
+          slab_owner = Rbig, roof_owner = host,
+        })
+      end
+    end
+    table.insert(level.story_rooms, Rbig)
+    table.insert(level.storeys.rooms, Rbig)
+    -- Existing rendered floor content footprint + door/stair mouths.
+    Rbig._tak4_surface_rects = {
+      { x1 = 156, y1 = 156, x2 = 220, y2 = 188,
+        kind = "floor_content" },
+    }
+    Rbig.story_shell = {
+      doors = { { kind = "door", dir = 6, line = 640 - 8,
+        center = 256, width = 192, from = Rbig, to = host,
+        floor_h = 192 } },
+      stair_cuts = { { dir = 2, line = 128 + 8, u1 = 384, u2 = 576 } },
+    }
+
+    PREFABS = {
+      Kit_Large = {
+        name = "Kit_Large", kind = "decor", where = "point", size = 128,
+        _tak4_bbox = { x1 = 0, y1 = 0, x2 = 96, y2 = 64, z1 = 0, z2 = 96 },
+      },
+      Kit_Medium = {
+        name = "Kit_Medium", kind = "decor", where = "point", size = 64,
+        _tak4_bbox = { x1 = 0, y1 = 0, x2 = 64, y2 = 48, z1 = 0, z2 = 64 },
+      },
+      Kit_Small = {
+        name = "Kit_Small", kind = "decor", where = "point", size = 32,
+        _tak4_bbox = { x1 = 0, y1 = 0, x2 = 32, y2 = 32, z1 = 0, z2 = 32 },
+      },
+      Kit_Tall = {
+        name = "Kit_Tall", kind = "decor", where = "point", size = 64,
+        _tak4_bbox = { x1 = 0, y1 = 0, x2 = 64, y2 = 64, z1 = 0, z2 = 160 },
+      },
+    }
+    local kit_fabs = {}
+    Fab_pick = function(L, reqs, allow_none)
+      if reqs.kind ~= "decor" then return nil end
+      if reqs.size >= 128 then return PREFABS.Kit_Large end
+      if reqs.size >= 64 then return PREFABS.Kit_Medium end
+      return PREFABS.Kit_Small
+    end
+    Fabricate = function(L, room, def, T, skins)
+      assert(room == Rbig, "prop kits must be fabricated on the story room")
+      assert(T and T.add_z == 192)
+      assert(skins and skins[1] and skins[1].floor == "floorx"
+        and skins[1].ceil == "ceilx" and skins[1].trim == "tak4_base_trim")
+      kit_fabs[#kit_fabs + 1] = { def = def, T = T }
+    end
+    Trans = {
+      spot_transform = function(x, y, z, dir)
+        local angles = { [2] = 0, [8] = 180, [4] = 270, [6] = 90 }
+        return { add_x = x, add_y = y, add_z = z,
+          rotate = angles[dir or 2] or 0, dir = dir or 2 }
+      end,
+      box_transform = function(x1, y1, x2, y2, z, dir)
+        return { x1 = x1, y1 = y1, x2 = x2, y2 = y2, z = z, dir = dir }
+      end,
+    }
+    if type(gui) ~= "table" then gui = {} end
+    gui.trace_ray = nil
+    gui.printf = gui.printf or function() end
+    rand = {
+      with_stream = function(key, fn) return fn() end,
+      odds = function() return true end,
+      key_by_probs = function(tab)
+        local keys = {}
+        for k in pairs(tab) do keys[#keys + 1] = k end
+        table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+        return keys[1]
+      end,
+    }
+    _G.SEEDS, _G.SEED_W, _G.SEED_H = nil, nil, nil
+
+    local tall_spot = C.find_prefab_spot(level, Rbig, PREFABS.Kit_Tall, {
+      guards = C.room_guards(level, Rbig), pad = 8,
+      ctx = C.for_room(level, Rbig, { grid = grid, grid_w = 6, grid_h = 4 }),
+    })
+    assert(tall_spot == nil, "tall story prop kit must not fit under ceiling")
+
+    local placed = G.place_dressing(level, Rbig)
+    assert(placed >= 3, "mixed larger prop kits should fill available space")
+    assert(#Rbig._tak4_dress_rects == placed
+      and Rbig.tak4_budget_used.dressing == placed
+      and Rbig.entities == placed)
+    assert(#kit_fabs == placed)
+    local kit_sizes, large_count, small_count = {}, 0, 0
+    for _, d in ipairs(Rbig._tak4_dress_rects) do
+      kit_sizes[d.kit_size] = true
+      if d.kit_size == 128 then large_count = large_count + 1 end
+      if d.kit_size <= 64 then small_count = small_count + 1 end
+      assert(d.x1 >= 128 + 28 and d.x2 <= 640 - 28 and
+        d.y1 >= 128 + 28 and d.y2 <= 384 - 28,
+        "prop kit outside story room interior")
+      assert(not C.rect_intersects(d, Rbig._tak4_surface_rects[1]),
+        "prop kit overlaps rendered floor content footprint")
+      for _, cell in ipairs(Rbig.cells) do
+        local S = cell.seed
+        assert(not (d.x1 <= S.mid_x and d.x2 >= S.mid_x and
+          d.y1 <= S.mid_y and d.y2 >= S.mid_y),
+          "prop kit must not cover a cell center probe")
+      end
+      for _, g in ipairs(C.room_guards(level, Rbig)) do
+        assert(not C.rect_intersects(d, g),
+          "prop kit overlaps door/stair/solid/reserved guard")
+      end
+    end
+    for i = 1, #Rbig._tak4_dress_rects do
+      for j = i + 1, #Rbig._tak4_dress_rects do
+        assert(not C.rect_intersects(Rbig._tak4_dress_rects[i],
+          Rbig._tak4_dress_rects[j]), "prop kits overlap each other")
+      end
+    end
+    assert(large_count >= 1 and small_count >= 1,
+      "expected a mix of larger and smaller story prop kit sizes")
+    local n_classes = 0
+    for _ in pairs(kit_sizes) do n_classes = n_classes + 1 end
+    assert(n_classes >= 2, "prop kits should use multiple size classes")
+    assert(G.place_dressing(level, Rbig) == 0 and #kit_fabs == placed,
+      "prop kit dressing must be idempotent once the budget is filled")
+
+    -- Reserved footprints must shape story-local spot generation.
+    G.plan_spots(level, Rbig, grid)
+    assert(#Rbig.item_spots >= 1 and #Rbig.mon_spots >= 1)
+    local saw_surface_guard, saw_dressing_guard = false, false
+    for _, g in ipairs(G.guard_rects(level, Rbig)) do
+      if g.kind == "surface" then saw_surface_guard = true end
+      if g.kind == "dressing" then saw_dressing_guard = true end
+    end
+    assert(saw_surface_guard and saw_dressing_guard,
+      "spot guards must include surface/dressing footprints")
+    for _, list in ipairs({ Rbig.item_spots, Rbig.mon_spots }) do
+      for _, s in ipairs(list) do
+        assert(s._story_spot and s.story_room == Rbig)
+        assert(s.z1 == 192 and s.z2 > s.z1 and s.z2 <= Rbig.ceil_h)
+        for _, d in ipairs(Rbig._tak4_dress_rects) do
+          assert(not C.rect_intersects(s, d),
+            "story gameplay spot overlaps a prop kit footprint")
+        end
+        for _, d in ipairs(Rbig._tak4_surface_rects) do
+          assert(not C.rect_intersects(s, d),
+            "story gameplay spot overlaps rendered floor content")
+        end
+      end
+    end
+
+    -- No safe footprint => skip placement rather than overlapping/clipping.
+    local Rtiny = ROOM_CLASS.new_story_record(level, {
+      id = 61, name = "STOREY_ROOM_61",
+    })
+    Rtiny.is_story_room = true
+    Rtiny.cells = {
+      { sx = 2, sy = 2, sz = 1, room = Rtiny, seed = grid[2][2],
+        area = host_area, floor_h = 192, ceil_h = 336,
+        slab_owner = Rtiny,
+        roof_owner = host },
+    }
+    Rtiny.host = host
+    Rtiny.theme = host.theme
+    Rtiny.story_materials = { wall = "wallx", floor = "floorx", ceil = "ceilx" }
+    TAK4_ROOMS.set_story_fields(Rtiny, {
+      story_index = 1, floor_h = 192, ceil_h = 336, ground_datum = 0,
+      slab_owner = Rtiny, roof_owner = host,
+    })
+    Rtiny.tak4_budget = { role = "entry", cells = 1, units = 1,
+      items = 1, monsters = 1, secrets = 0, dressing = 1, eligible = true }
+    Rtiny.tak4_budget_used = { items = 0, monsters = 0, secrets = 0,
+      dressing = 0 }
+    local tiny_fabs = 0
+    Fabricate = function() tiny_fabs = tiny_fabs + 1 end
+    assert(G.place_dressing(level, Rtiny) == 0 and tiny_fabs == 0
+      and #(Rtiny._tak4_dress_rects or {}) == 0,
+      "prop kits must skip placement when no safe footprint exists")
+    assert(Rtiny.entities == nil or Rtiny.entities == 0)
+
+    _G.SEED_W, _G.SEED_H = saved_w, saved_h
+    SEED_SIZE, BASE_X, BASE_Y = saved_seed_size, saved_bx, saved_by
+    Fab_pick = saved_fab_pick
+    Fabricate = saved_fabricate
+    PREFABS = saved_prefabs
+    Trans = saved_trans
+    rawset(_G, "rand", saved_rand)
+    if type(gui) == "table" then
+      gui.trace_ray = saved_trace
+      gui.printf = saved_printf
+    end
+  end
+
   _G.SEEDS = saved_seeds
 end
 

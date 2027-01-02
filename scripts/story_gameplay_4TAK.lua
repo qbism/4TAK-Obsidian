@@ -323,69 +323,24 @@ end
 
 -- Reserved/mouth rectangles for clear spot/dressing placement. These keep
 -- wall thresholds, doors/arches, stair cuts/landings, bridge mouths, solid
--- prefab entities, dressing props and overlapping reserved spans clear.
+-- prefab entities, rendered surface footprints, dressing props and
+-- overlapping reserved spans clear. Core geometry guards live in the shared
+-- story context so the surface renderer and gameplay use one definition.
 function G.guard_rects(LEVEL, R)
   local out = {}
   if type(R) ~= "table" then return out end
-  local ctx = context_for(LEVEL, R)
-
-  local shell = R.story_shell
-  if type(shell) == "table" then
-    for _, op in ipairs(shell.openings or {}) do
-      if type(op) == "table" and op.dir and op.line then
-        wall_side_guards(R, out, "opening", op.dir, op.line,
-          op.u1, op.u2, DOOR_DEPTH)
-      end
-    end
-    for _, op in ipairs(shell.doors or {}) do
-      if type(op) == "table" and op.dir and op.line and op.center then
-        local half = (tonumber(op.width) or 192) / 2
-        wall_side_guards(R, out, "door", op.dir, op.line,
-          op.center - half, op.center + half, DOOR_DEPTH)
-      end
-    end
-    for _, cut in ipairs(shell.stair_cuts or {}) do
-      if type(cut) == "table" and cut.dir and cut.line then
-        wall_side_guards(R, out, "stair", cut.dir, cut.line,
-          cut.u1, cut.u2, STAIR_DEPTH)
-      end
+  local C = TAK4_STORY_CONTEXT
+  if C and type(C.room_guards) == "function" then
+    for _, g in ipairs(C.room_guards(LEVEL, R)) do
+      out[#out + 1] = g
     end
   end
 
-  -- Room-local story edges also work for synthetic records without shell.
-  local edges = R.story_edges and R.story_edges.floor
-  if type(edges) == "table" then
-    for dir, byline in pairs(edges) do
-      if type(byline) == "table" then
-        for line, bucket in pairs(byline) do
-          if type(bucket) == "table" then
-            for _, op in ipairs(bucket.openings or {}) do
-              if type(op) == "table" then
-                wall_side_guards(R, out, "opening", dir, line,
-                  op.u1, op.u2, DOOR_DEPTH)
-              end
-            end
-            for _, door in ipairs(bucket.doors or {}) do
-              if type(door) == "table" and door.center then
-                local half = (tonumber(door.width) or 192) / 2
-                wall_side_guards(R, out, "door", dir, line,
-                  door.center - half, door.center + half, DOOR_DEPTH)
-              end
-            end
-          end
-        end
-      end
-    end
-  end
-
-  link_mouth_guards(LEVEL, R, out)
-
-  -- Solid entities recorded by prefabs (if any).
-  for _, ent in ipairs(R.solid_ents or {}) do
-    if type(ent) == "table" and ent.x and ent.y then
-      local r = (tonumber(ent.r) or 32) + 8
-      add_guard(out, "solid", ent.x - r, ent.y - r,
-        ent.x + r, ent.y + r, R)
+  -- Rendered floor content prefab footprints.
+  for _, d in ipairs(R._tak4_surface_rects or {}) do
+    if type(d) == "table" then
+      add_guard(out, "surface", d.x1 - PROP_PAD, d.y1 - PROP_PAD,
+        d.x2 + PROP_PAD, d.y2 + PROP_PAD, R)
     end
   end
 
@@ -394,39 +349,6 @@ function G.guard_rects(LEVEL, R)
     if type(d) == "table" then
       add_guard(out, "dressing", d.x1 - PROP_PAD, d.y1 - PROP_PAD,
         d.x2 + PROP_PAD, d.y2 + PROP_PAD, R)
-    end
-  end
-
-  -- Machinery/fixture reservations overlapping this story's clear volume.
-  local floor_h, ceil_h = R.floor_h, R.ceil_h
-  if type(floor_h) == "number" and type(ceil_h) == "number" then
-    for _, mov in ipairs(LEVEL and LEVEL.tak4_motion or {}) do
-      if type(mov) == "table" and mov.x1 and mov.y1 and mov.x2 and mov.y2 then
-        local z1 = tonumber(mov.z1) or floor_h
-        local z2 = tonumber(mov.z2) or z1
-        if z1 < ceil_h and z2 > floor_h + 4 then
-          add_guard(out, "motion", mov.x1 - 16, mov.y1 - 16,
-            mov.x2 + 16, mov.y2 + 16, R)
-        end
-      end
-    end
-  end
-
-  -- Reserved non-room spans on a cell make that cell unavailable (e.g.
-  -- machinery or another vertical structure intersecting the clear volume).
-  for _, cell in ipairs(room_cells(R)) do
-    local S = cell_seed(cell)
-    if S and type(floor_h) == "number" and type(ceil_h) == "number" then
-      for _, sp in ipairs(S.z_spans or {}) do
-        local kind = sp.kind
-        if kind == "machinery" or kind == "crossing" or kind == "stair" or
-           kind == "bridge" then
-          if (sp.z1 or 0) < ceil_h - 16 and (sp.z2 or 0) > floor_h + 8 and
-             sp.owner ~= R then
-            add_guard(out, "span", S.x1, S.y1, S.x2, S.y2, nil)
-          end
-        end
-      end
     end
   end
 
@@ -969,31 +891,6 @@ local function dir_toward_room_center(R, rect)
   return dy >= 0 and 8 or 2
 end
 
-local function dress_candidates(LEVEL, R, guards)
-  local out = {}
-  local seen = {}
-  local size = PROP_MAX_SIZE
-  local function add(x1, y1, cell)
-    local x2, y2 = x1 + size, y1 + size
-    local key = tostring(math.floor(x1)) .. ":" .. tostring(math.floor(y1))
-    if seen[key] then return end
-    seen[key] = true
-    table.insert(out, {
-      x1 = x1, y1 = y1, x2 = x2, y2 = y2, cell = cell,
-    })
-  end
-  for _, rect in ipairs(free_rects(LEVEL, R, guards)) do
-    if rect.x2 - rect.x1 >= size and rect.y2 - rect.y1 >= size then
-      local cell = rect.cell
-      add(rect.x1, rect.y1, cell)
-      add(rect.x2 - size, rect.y1, cell)
-      add(rect.x1, rect.y2 - size, cell)
-      add(rect.x2 - size, rect.y2 - size, cell)
-    end
-  end
-  return out
-end
-
 local function prefab_skin(LEVEL, rctx)
   local m = (rctx and rctx.materials) or {}
   local wall, floor = m.wall, m.floor or m.wall
@@ -1017,8 +914,13 @@ local function prefab_skin(LEVEL, rctx)
   }
 end
 
--- Place small non-blocking story prop prefabs through shared Fab_pick/
--- Fabricate/skinning in an isolated RNG stream. Idempotent per room.
+-- Place story prop kits through the shared Fab_pick/Fabricate/skinning path
+-- in an isolated RNG stream. Tries larger kit footprints first and falls
+-- back to smaller ones when space/height is limited, keeping cell centers,
+-- 192-wide mouth guards, reserved spans and existing footprints clear.
+-- Idempotent per room; budget is shared with rendered floor content.
+local KIT_CLASSES = { 128, 64, 32 }
+
 function G.place_dressing(LEVEL, R)
   if not is_budget_room(R) then return 0 end
   local budget = R.tak4_budget
@@ -1032,91 +934,94 @@ function G.place_dressing(LEVEL, R)
     return 0
   end
   if type(PREFABS) ~= "table" then return 0 end
+  local C = TAK4_STORY_CONTEXT
+  if type(C) ~= "table" or type(C.find_prefab_spot) ~= "function" or
+     type(C.pick_decor_prefab) ~= "function" then
+    return 0
+  end
 
   local ctx = context_for(LEVEL, R)
-  local guards = G.guard_rects(LEVEL, R)
+  local guards = {}
+  if type(C.room_guards) == "function" then
+    for _, g in ipairs(C.room_guards(LEVEL, R)) do guards[#guards + 1] = g end
+  end
+  for _, g in ipairs(R._tak4_surface_rects or {}) do
+    guards[#guards + 1] = g
+  end
   local dress = R._tak4_dress_rects or {}
   R._tak4_dress_rects = dress
+  for _, d in ipairs(dress) do guards[#guards + 1] = d end
+
   local floor_h = R.floor_h or 0
   local ceil_h = R.ceil_h or (floor_h + 144)
-  local height = math.max(64, ceil_h - floor_h - 8)
+  local clear = ceil_h - floor_h
   local skin = prefab_skin(LEVEL, ctx)
   local placed = 0
-  local used_cells = {}
-
-  local dress_guards = {}
-  for _, g in ipairs(guards) do
-    dress_guards[#dress_guards + 1] = {
-      x1 = g.x1 - PROP_PAD, y1 = g.y1 - PROP_PAD,
-      x2 = g.x2 + PROP_PAD, y2 = g.y2 + PROP_PAD, kind = g.kind,
-    }
+  local occupied = 0
+  for _, d in ipairs(dress) do
+    occupied = occupied + math.max(0, d.x2 - d.x1) * math.max(0, d.y2 - d.y1)
   end
-  local candidates = dress_candidates(LEVEL, R, dress_guards)
-  -- Deterministic order: cells sorted by coordinate, then corner order.
-  table.sort(candidates, function(a, b)
-    if a.cell ~= b.cell then
-      local sa, sb = cell_seed(a.cell), cell_seed(b.cell)
-      if sa.sx ~= sb.sx then return sa.sx < sb.sx end
-      return sa.sy < sb.sy
-    end
-    if a.y1 ~= b.y1 then return a.y1 < b.y1 end
-    if a.x1 ~= b.x1 then return a.x1 < b.x1 end
-    return a.y2 < b.y2
-  end)
-
-  local function clears_cell_center(cand)
-    local S = cell_seed(cand.cell)
-    if not S or type(S.mid_x) ~= "number" then return true end
-    local mx, my = (S.x1 + S.x2) / 2, (S.y1 + S.y2) / 2
-    if cand.x1 <= mx + 1 and cand.x2 >= mx - 1 and
-       cand.y1 <= my + 1 and cand.y2 >= my - 1 then
-      return false
-    end
-    return true
+  local bx1, by1, bx2, by2 = room_bounds(R)
+  local room_inner_area = 0
+  if bx1 and bx2 then
+    room_inner_area = math.max(0, bx2 - bx1 - 2 * EDGE_CLEAR) *
+                      math.max(0, by2 - by1 - 2 * EDGE_CLEAR)
   end
+  -- Keep a generous clear share of the room for routes/spots/encounters.
+  local area_cap = room_inner_area * 0.26
 
-  for _, cand in ipairs(candidates) do
-    if placed >= target - have then break end
-    if not used_cells[cand.cell] and clears_cell_center(cand) and
-       not intersects_guards(cand, dress_guards, 0) and
-       not rect_overlaps_any(cand, dress, PROP_PAD) and
-       trace_rect_clear(R, cand, floor_h) then
-      local reqs = {
-        kind = "decor",
-        where = "point",
-        size = PROP_MAX_SIZE,
-        height = height,
-        env = (type(R.get_env) == "function" and R:get_env()) or "building",
-      }
-      if R.theme and R.theme.theme_override then
-        reqs.theme_override = R.theme.theme_override
-      end
-      local def = Fab_pick(LEVEL, reqs, "none_ok")
-      if not def then
-        reqs.env = nil
-        def = Fab_pick(LEVEL, reqs, "none_ok")
-      end
-      if def then
-        local dir = dir_toward_room_center(R, cand)
-        local ax, ay = anchor_for_rect(cand, dir)
-        local T = Trans.spot_transform(ax, ay, floor_h, dir)
-        local ok = true
-        if type(gui) == "table" and type(gui.trace_ray) == "function" then
-          ok = trace_rect_clear(R, cand, floor_h)
-        end
-        if ok then
-          Fabricate(LEVEL, R, def, T, { skin })
-          table.insert(dress, {
-            x1 = cand.x1, y1 = cand.y1, x2 = cand.x2, y2 = cand.y2,
-            def = def, dir = dir,
-          })
-          used_cells[cand.cell] = true
-          G.note_placed(R, "dressing", 1,
-            (cand.x1 + cand.x2) / 2, (cand.y1 + cand.y2) / 2, floor_h)
-          placed = placed + 1
+  while placed < target - have do
+    local did_place = false
+    for _, class_size in ipairs(KIT_CLASSES) do
+      if not did_place then
+        local def, m = C.pick_decor_prefab(LEVEL, R, class_size, {
+          height = math.max(64, clear - 8),
+          max_height = clear - 4,
+          fallback_env = true,
+          attempts = class_size > 32 and 4 or 1,
+        })
+        if def and m and m.dx > 0 and m.dy > 0 then
+          local footprint_area = m.dx * m.dy
+          if area_cap <= 0 or occupied + footprint_area <= area_cap + 0.01 then
+            local spot = C.find_prefab_spot(LEVEL, R, def, {
+              guards = guards,
+              pad = PROP_PAD,
+              ctx = ctx,
+              floor_h = floor_h,
+              ceil_h = ceil_h,
+              center_radius = 8,
+            })
+            if spot then
+              local T = Trans.spot_transform(spot.ax, spot.ay, floor_h, spot.dir)
+              local ok = true
+              if type(gui) == "table" and type(gui.trace_ray) == "function" then
+                ok = trace_rect_clear(R, spot, floor_h)
+              end
+              if ok then
+                Fabricate(LEVEL, R, def, T, { skin })
+                local entry = {
+                  x1 = spot.x1, y1 = spot.y1,
+                  x2 = spot.x2, y2 = spot.y2,
+                  def = def, dir = spot.dir,
+                  size = tonumber(def.size) or
+                    math.max(spot.x2 - spot.x1, spot.y2 - spot.y1),
+                  kit_size = class_size,
+                  ax = spot.ax, ay = spot.ay,
+                }
+                dress[#dress + 1] = entry
+                guards[#guards + 1] = entry
+                occupied = occupied + footprint_area
+                G.note_placed(R, "dressing", 1,
+                  (spot.x1 + spot.x2) / 2, (spot.y1 + spot.y2) / 2, floor_h)
+                placed = placed + 1
+                did_place = true
+              end
+            end
+          end
         end
       end
     end
+    if not did_place then break end
   end
   return placed
 end
@@ -1144,13 +1049,23 @@ function G.determine_spots(LEVEL, SEEDS)
     run()
   end
   local is, im, ib, ie, ii = 0, 0, 0, 0, 0
+  local surf_rooms, surf_trim, surf_content, surf_lights = 0, 0, 0, 0
   for _, R in ipairs(rooms) do
     is = is + #(R.item_spots or {})
     im = im + #(R.mon_spots or {})
     ib = ib + #(R.big_spots or {})
     ie = ie + #(R.entry_spots or {})
     ii = ii + #(R.important_spots or {})
+    local sf = R._tak4_story_surface or {}
+    if (sf.trim_boxes or 0) + (sf.content or 0) + (sf.lights or 0) > 0 then
+      surf_rooms = surf_rooms + 1
+      surf_trim = surf_trim + (sf.trim_boxes or 0)
+      surf_content = surf_content + (sf.content or 0)
+      surf_lights = surf_lights + (sf.lights or 0)
+    end
   end
+  gui.printf("4TAK story surface: rooms=%d trim_boxes=%d content=%d lights=%d\n",
+    surf_rooms, surf_trim, surf_content, surf_lights)
   gui.printf("4TAK story spots: rooms=%d item_spots=%d mon_spots=%d big_spots=%d entry_spots=%d important_spots=%d\n",
     #rooms, is, im, ib, ie, ii)
 end
@@ -1160,6 +1075,8 @@ function G.summarize(LEVEL)
   if #rooms == 0 then return end
   local items, mons, secrets, dressing, entities = 0, 0, 0, 0, 0
   local bi, bm, bs, bd = 0, 0, 0, 0
+  local kit_sizes = { [128] = 0, [64] = 0, [32] = 0 }
+  local kit_other, kit_total = 0, 0
   for _, R in ipairs(rooms) do
     local u = ensure_used(R)
     items = items + (u.items or 0)
@@ -1172,7 +1089,17 @@ function G.summarize(LEVEL)
     bm = bm + (b.monsters or 0)
     bs = bs + (b.secrets or 0)
     bd = bd + (b.dressing or 0)
+    for _, d in ipairs(R._tak4_dress_rects or {}) do
+      kit_total = kit_total + 1
+      if kit_sizes[d.kit_size] then
+        kit_sizes[d.kit_size] = kit_sizes[d.kit_size] + 1
+      else
+        kit_other = kit_other + 1
+      end
+    end
   end
+  gui.printf("4TAK story kits: props=%d sizes=128:%d,64:%d,32:%d,other:%d\n",
+    kit_total, kit_sizes[128], kit_sizes[64], kit_sizes[32], kit_other)
   gui.printf("4TAK story gameplay: rooms=%d items=%d/%d monsters=%d/%d secrets=%d/%d dressing=%d/%d entities=%d\n",
     #rooms, items, bi, mons, bm, secrets, bs, dressing, bd, entities)
   LEVEL.tak4_story_gameplay = {

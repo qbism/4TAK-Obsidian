@@ -265,16 +265,28 @@ room clusters, not as isolated-room fallbacks.
   story rooms after base rooms in isolated deterministic streams, execute
   `tak4_budget` items/monsters/dressing and explicit secret-slot ceilings,
   update `LEVEL.mon_stats`/`LEVEL.item_stats`/`LEVEL.mon_count`,
-  `R.entities`/`tak4_budget_used`, and log `4TAK story spots:`/`4TAK story
-  gameplay:` plus balance placed fields. Small non-blocking point decor
-  prefabs (`size<=32`) are dressed through shared `Fab_pick`/`Fabricate`/
-  story skinning; the legacy per-mezzanine storey reward shortcut is skipped
-  for storey plates (non-storey mezzanines keep legacy behavior). Story
-  secret rooms require explicit `is_secret`/`set_secret` (no automatic hidden
-  gallery access). Remaining gaps: story floor/ceiling content prefabs/trim
-  sinks/lights/larger prop kits, door-leaf/`func_door` story entities,
-  automatic story secret assignment/hidden access, diagonal story-cell
-  windows, and below-ground stories (stage C remains deferred).
+  `R.entities`/`tak4_budget_used`, and log `4TAK story surface:`/`4TAK story
+  spots:`/`4TAK story gameplay:` plus balance placed fields; the legacy
+  per-mezzanine storey reward shortcut is skipped for storey plates
+  (non-storey mezzanines keep legacy behavior). Story secret rooms require
+  explicit `is_secret`/`set_secret` (no automatic hidden gallery access).
+  The B/D surface follow-up landed too: story floor and ceiling chunks emit
+  guard-free perimeter trim/sink inlays in the story theme trim material, an
+  optional floor content prefab (budgeted as one dressing slot and recorded
+  in `_tak4_surface_rects`), and flush ceiling fixtures/lights chosen by the
+  shared bounded `TAK4_LIGHT` helper (also used by base layout/render; 4TAK
+  light -> `TAK4_Ceiling_Twin`, headroom/fixture fit, theme `light_group`/
+  `ceil_light_prob`, budgeted by cells/units/role) through story material
+  skins in isolated `tak4-story-surface:*` streams with explicit context and
+  no global `SEEDS`. Larger story prop kits (size classes 128/64/32 with
+  actual fab bbox validation) are placed where footprint/height allow,
+  avoiding 28-unit wall insets, door/arch/stair/return-stair/bridge-mouth
+  guards, solids, motion and reserved spans, cell-center headroom probes and
+  existing surface/dressing footprints, with a 26% area cap and safe skip
+  when no footprint fits; reserved footprints keep story-local spots clear.
+  Remaining gaps: door-leaf/`func_door` story entities, automatic story
+  secret assignment/hidden access, diagonal story-cell windows, and
+  below-ground stories (stage C remains deferred).
 
 ### 2. Variable-pitch upper plates - landed
 
@@ -303,11 +315,13 @@ room clusters, not as isolated-room fallbacks.
 
 - Project every walkable floor and connector into the 4TAK nav graph.
 - Storey and gallery rooms are first-class for budgets, exposure, arc roles
-  and quest/room/link iteration (stage D1 landed); stage D2 places normal
-  prefab dressing, items, monsters/encounters and explicit secret slots on
-  the correct floor identity using story-local spots (remaining gaps:
-  floor/ceiling content prefabs, door leaves, automatic hidden secrets,
-  diagonal story-cell windows, and stage C below-ground stories).
+  and quest/room/link iteration (stage D1 landed); stage D2 plus the B/D
+  surface follow-up place normal prefab dressing (mixed larger kits),
+  floor/ceiling trim, floor content prefabs, flush ceiling lighting,
+  items, monsters/encounters and explicit secret slots on the correct floor
+  identity using story-local spots (remaining gaps: door leaves, automatic
+  hidden secrets, diagonal story-cell windows, and stage C below-ground
+  stories).
 - Check route reachability, vertical bypasses, falls/void edges, ceiling
   clearance, elevator access, and two-player landing/bridge widths.
 - Test repeated seeds, compile BSP/VIS/RAD, then inspect representative maps

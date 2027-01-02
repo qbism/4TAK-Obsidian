@@ -2844,36 +2844,8 @@ chunk.goal.action = "S1_OpenDoor"  -- FIXME IT SHOULD BE SET WHEN JOINER IS REND
   end
 
 
-  -- Resolve the local top (z2) of a ceiling fixture so that it can be
-  -- anchored flush below the ceiling plane.  The prefab def does not carry
-  -- a bbox -- that is only computed when the fab geometry is loaded during
-  -- Fabricate -- so load the fab here (it is cached) and memoize the result
-  -- on the def, rather than relying on def.bbox being populated already.
-  local function fixture_local_top(def)
-    if def._ceil_top ~= nil then
-      return def._ceil_top
-    end
-
-    local top = 0
-
-    if def.file then
-      local fab
-      if string.match(def.file, "%.map$") then
-        fab = Fab_load_map(def)
-      else
-        fab = Fab_load_wad(def)
-      end
-
-      if fab and fab.bbox then
-        top = fab.bbox.z2 or 0
-      end
-    end
-
-    def._ceil_top = top
-    return top
-  end
-
-
+  -- Resolve a ceiling fixture's flush origin and emit it through the
+  -- bounded shared 4TAK_LIGHT helper (also used by story ceiling chunks).
   local function build_ceiling_thang()
     if chunk.content ~= "DECORATION" then
       error("Unknown ceiling thang: " .. tostring(chunk.content))
@@ -2891,61 +2863,14 @@ chunk.goal.action = "S1_OpenDoor"  -- FIXME IT SHOULD BE SET WHEN JOINER IS REND
 
     local def = assert(chunk.prefab_def)
     local A   = chunk.area
-
     local ceil_h = assert(A.ceil_h) + (chunk.ceil_dz or 0)
-    local fixture_color
-    if GAME.format == "4TAK" and def.kind == "light" and def.file:match("^light/4TAK_light") then
-      fixture_color = def.light_color
-      def = PREFABS.TAK4_Ceiling_Twin
-    end
 
-    -- Ceiling fixtures hang below the ceiling plane, flush with it at the
-    -- top of the fixture, instead of being buried inside the ceiling brush.
-    -- The fixture's local top (z2) is only known once the fab geometry has
-    -- been loaded, so resolve it here (memoized on the def) instead of
-    -- relying on def.bbox, which is not populated until Fabricate runs.
-    local fixture_top = fixture_local_top(def)
-    local anchor_z = ceil_h - fixture_top
-
-    local skin = { ceil=ceil_mat }
-    local T = Trans.spot_transform(chunk.mx, chunk.my, anchor_z, chunk.prefab_dir or 2)
-    if GAME.format == "4TAK" and def == PREFABS.TAK4_Ceiling_Twin then
-      T.tak4_tint = fixture_color
-      T.tak4_throw = ceil_h - (A.floor_h or ceil_h-160)
-    end
-
-    -- dynamic light fabrication for ZDoom dynamic lights module
-    if PARAM.bool_dynamic_lights == 1 then
-      if def.kind == "light" and def.light_color ~= "none" then
-        local light_ent = {
-          x = chunk.mx,
-          y = chunk.my,
-          z = anchor_z - 8,
-        }
-
-        local light_id_table =
-        {
-          red = 14998,
-          orange = 14997,
-          yellow = 14996,
-          blue = 14995,
-          green = 14994,
-          beige = 14993,
-          purple = 14992,
-          white = 14999,
-        }
-
-        if def.light_color then
-          light_ent.id = light_id_table[def.light_color]
-        end
-
-        raw_add_entity(light_ent)
-      end
-    end
-
-    assert(def.z_fit == nil)
-
-    Fabricate(LEVEL, A.room, def, T, { skin })
+    local rec = TAK4_LIGHT.emit_ceiling(LEVEL, A.room, def, {
+      x = chunk.mx, y = chunk.my,
+      floor_h = A.floor_h, ceil_h = ceil_h,
+      ceil_mat = ceil_mat, dir = chunk.prefab_dir or 2,
+    })
+    assert(rec)
 
     Ambient_pop()
   end

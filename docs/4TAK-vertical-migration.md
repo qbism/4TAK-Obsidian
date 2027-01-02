@@ -117,11 +117,12 @@ placement stage.
   spans/records are untouched. Story prefab picks run in an isolated
   deterministic RNG stream so base-room output/RNG is unaffected.
 - B2 story prefab parity was architectural-only at B2; stage D2 later added
-  small gameplay prop dressing and normal budgets (see D2 below). Still not
-  covered: story floor/ceiling content prefabs or trim sinks, larger prop
-  kits, door-leaf/func_door entities, diagonal story-cell windows, and
-  below-ground stories (stage C deferred). Base rooms keep their existing
-  window/prefab path unchanged.
+  gameplay prop dressing and normal budgets, and the B/D surface follow-up
+  landed story floor/ceiling trim/sink inlays, floor content prefabs, shared
+  `TAK4_LIGHT` flush ceiling fixtures/lighting and mixed larger prop kits
+  (see D2 follow-up below). Still not covered: door-leaf/func_door entities,
+  diagonal story-cell windows, and below-ground stories (stage C deferred).
+  Base rooms keep their existing window/prefab path and RNG unchanged.
 
 ## Target model
 
@@ -182,9 +183,10 @@ Target model:
 - Keep only vertical infrastructure (slots, openings, stair cuts, slabs,
   shafts) in the tower builder.
 - Use per-story exposure metadata for window/overlook selection.
-- Remaining B2 gaps: architectural-only prefabs (no gameplay/room prefabs or
-  floor/ceiling content prefabs), no floor/ceiling trim sinks, no diagonal
-  story windows; below-ground generation remains stage C.
+- B2 originally left architectural-only prefabs/no floor-ceiling content or
+  diagonal story windows; the later surface follow-up adds floor/ceiling trim
+  and content/lighting through the shared context/pipeline. Diagonal story
+  windows and below-ground generation remain open (stage C).
 
 ### C. Below-ground stories
 
@@ -232,9 +234,10 @@ Target model:
 
 - `scripts/story_gameplay_4TAK.lua` (`TAK4_STORY_GAMEPLAY`, imported after
   `story_context_4TAK`) runs from `Render_determine_spots` after base rooms
-  in an isolated deterministic stream: it places small non-blocking story
-  prop dressing (`Fab_pick`/`Fabricate` point decor `size<=32` with shared
-  story material skin, one per cell, guard/trace checked) and generates
+  in an isolated deterministic stream: original D2 placed small non-blocking
+  story prop dressing (`Fab_pick`/`Fabricate` point decor `size<=32`, one per
+  cell, guard/trace checked); this was later replaced by the mixed larger
+  prop-kit placement in the B/D surface follow-up below. It generates
   story-local placement spots from each room's cells/floor/ceiling geometry.
   The engine uses the shared `gui.spots_*` grid over story cell polygons at
   the story `floor_h`, reserving door/arch thresholds, stair cuts/landings
@@ -273,21 +276,42 @@ Target model:
   `Balance: story ... placed_*` / `LEVEL.tak4_supply.story_placed_*`.
   Base rooms run first with their original RNG stream; story passes are
   isolated so base placement/output stays stable.
-- Remaining D2 gaps: story floor/ceiling content prefabs/trim sinks,
-  lights/larger prop kits, story door-leaf/`func_door` entities, automatic
-  hidden-secret access (secret rooms require explicit `set_secret`; non-secret
+- Story B/D surface follow-up landed: story floor/ceiling chunks now run
+  through `TAK4_STORY_CONTEXT.plan_surface`/`render_surface` in isolated
+  `tak4-story-surface:*` streams, adding guard/window/door/stair-cut-free
+  perimeter trim/sink inlays in the story trim material, one budgeted floor
+  content prefab per room (reserved in `_tak4_surface_rects`, dressing slot),
+  and flush ceiling fixtures/light points via the bounded shared
+  `TAK4_LIGHT` helper (`Fab_pick` light selection with theme `light_group`/
+  `ceil_light_prob`/role budget, 4TAK light -> `TAK4_Ceiling_Twin`, fixture
+  top fit/128 headroom, dynamic-light path, `Fabricate` skinning; base
+  layout/render call the same helper with unchanged RNG order). Story fixture
+  records are marked `story=true` and skipped by base fan placement.
+  Story prop dressing now places mixed larger/smaller prefab kits (size
+  classes 128/64/32 with actual fab bbox/height validation from
+  `Fab_load_map` or test fallback) using shared `Fab_pick`/`Fabricate`/story
+  skinning, with 28 wall inset, door/arch/stair/return-stair/bridge/solid/
+  motion/span guards, cell-center keep-outs, surface/dressing footprint
+  avoidance, 26% area cap and safe skip when no footprint fits; footprints
+  reserve spots in `TAK4_STORY_GAMEPLAY.guard_rects`. Logs add
+  `4TAK story surface: rooms=... trim_boxes=... content=... lights=...` and
+  `4TAK story kits: props=... sizes=128:...,64:...,32:...,other:...`.
+- Remaining gaps: story door-leaf/`func_door` entities, automatic hidden-
+  secret access (secret rooms require explicit `set_secret`; non-secret
   gallery/annex leave `tak4_budget.secrets` unspent), diagonal story-cell
   window candidates, and below-ground stories (stage C deferred).
 
 ## Current next step: stage C / remaining vertical gaps
 
-Stages A, B1, B2, D1 and D2 are landed. Story rooms execute normal budgets,
-items, monsters/encounters, explicit secrets and small prefab dressing on
+Stages A, B1, B2, D1, D2 and the B/D surface/content/lighting/larger-kit
+follow-up are landed. Story rooms execute normal budgets, items,
+monsters/encounters, explicit secrets, mixed-size prefab dressing, floor/
+ceiling trim, floor content prefabs and flush ceiling lighting on
 story-local spots; normal links, reports and nav cover stair/gallery/bridge
 connections without legacy storey double-placement. Remaining vertical work
 is stage C below-ground stories (explicitly deferred), diagonal story-cell
-window candidates, and optional story floor/ceiling content prefab/trim,
-lighting, larger prop kits and door-leaf entities.
+window candidates, and door-leaf/`func_door` story entities (plus optional
+automatic hidden-secret access).
 
 ## Removing the S.area compatibility path
 

@@ -113,6 +113,26 @@
 ---@field slab? STORY_SLOT
 ---@field roof? STORY_SLOT
 ---@field shell? STORY_SHELL
+---@field surface? STORY_SURFACE_PLAN Cached floor/ceiling trim, content prefab and lighting plan (internal: _story_surface_plan).
+---@field _story_surface_plan? STORY_SURFACE_PLAN Cached surface plan.
+---@field _story_surface_emitted? boolean Surface content emitted once for this chunk.
+---@field _story_surface_summary? STORY_SURFACE_SUMMARY Per-chunk emitted counts.
+---@field _story_rendered? boolean Structural/render pass consumed once for this chunk.
+
+---@class STORY_SURFACE_SUMMARY
+---@field kind string "story_floor"|"story_ceil"
+---@field trim_boxes integer Emitted trim/sink boxes.
+---@field trim_length number Total trim band length.
+---@field content integer Emitted floor content prefab count (floor chunk).
+---@field lights integer Emitted ceiling fixture/light count (ceiling chunk).
+---@field emitted boolean Emission completed.
+
+---@class STORY_SURFACE_PLAN
+---@field kind string "story_floor"|"story_ceil"
+---@field trims table[] Guard-free perimeter floor/ceiling trim or sink inlay boxes ({x1,y1,x2,y2,z1,z2,material,where,dir}).
+---@field content table[] Floor content prefab placement records ({def,metrics,x1..y2,dir,ax,ay,kind,z1,z2}).
+---@field lights table[] Ceiling fixture/light records ({def,x,y,dir,fixture_top,emitted?}).
+---@field material? string Story theme trim material.
 
 ---@class STORY_SLOT
 ---@field x1 number
@@ -185,6 +205,15 @@
 ---@field exposure? TAK4_EXPOSURE
 ---@field _area_view? AREA Story area view used by shared geometry/material helpers.
 ---@field prefab_skin? fun(rctx: STORY_CONTEXT, material?: string, prefix?: string): table Shared story material skin (B2 shell and D2 dressing).
+---@field room_guards? fun(LEVEL: table, R: ROOM|STOREY_ROOM): table[] Shared story mouth/solid/motion/reserved-span clearance guards.
+---@field center_guards? fun(R: ROOM|STOREY_ROOM, radius?: number): table[] Cell-center keep-out boxes (check_storeys headroom probes).
+---@field free_rects? fun(LEVEL: table, R: ROOM|STOREY_ROOM, guards?: table[], opts?: table): table[] Guard-split story interior free rectangles.
+---@field prefab_metrics? fun(LEVEL: table, def: table): table|nil Actual physical prefab bbox/footprint/height (Fab_load_map or test fallback).
+---@field find_prefab_spot? fun(LEVEL: table, R: ROOM|STOREY_ROOM, def: table, opts?: table): table|nil Footprint-validated safe placement.
+---@field pick_decor_prefab? fun(LEVEL: table, R: ROOM|STOREY_ROOM, class_size: number, opts?: table): table?, table? Shared Fab_pick decor-kit selection by size class.
+---@field trace_rect_clear? fun(LEVEL: table, R: ROOM|STOREY_ROOM, rect: table, z: number): boolean Trace-based footprint clearance check.
+---@field plan_surface? fun(LEVEL: table, ctx: STORY_CONTEXT, chunk: STORY_CHUNK): STORY_SURFACE_PLAN? Deterministic floor/ceiling surface plan.
+---@field render_surface? fun(LEVEL: table, ctx: STORY_CONTEXT, chunk: STORY_CHUNK): STORY_SURFACE_PLAN? Emit trim/content/lighting for a story chunk once.
 
 ---@class ROOM
 ---@field id integer
@@ -229,7 +258,10 @@
 ---@field cells? STOREY_CELL[]
 ---@field cell_count? integer
 ---@field entities? integer Actual placed story gameplay entities.
----@field _tak4_dress_rects? table[] Internal placed story dressing footprints/defs.
+---@field _tak4_dress_rects? table[] Internal placed story dressing footprints/defs (kit_size, actual bbox).
+---@field _tak4_surface_rects? table[] Internal rendered floor-content prefab footprints reserved against dressing/spots.
+---@field _tak4_lights? table[] Internal emitted story ceiling fixture/light records ({x,y,z,def,T,kind,story_room}).
+---@field _tak4_story_surface? table Internal aggregate surface counts ({chunks,trim_boxes,trim_length,content,lights,floor,ceil}).
 ---@field is_dead? boolean
 ---@field is_hallway? boolean
 ---@field is_outdoor? boolean
@@ -375,7 +407,10 @@
 ---@field story_spot_count? table {items=, monsters=} Story-local generated spot counts.
 ---@field openness? number Copied host openness or default 0.5.
 ---@field lev_along? number Copied host progression phase or 0.
----@field _tak4_dress_rects? table[] Internal placed story dressing footprints/defs.
+---@field _tak4_dress_rects? table[] Internal placed story dressing footprints/defs (kit_size, actual bbox).
+---@field _tak4_surface_rects? table[] Internal rendered floor-content prefab footprints reserved against dressing/spots.
+---@field _tak4_lights? table[] Internal emitted story ceiling fixture/light records.
+---@field _tak4_story_surface? table Internal aggregate surface counts ({chunks,trim_boxes,trim_length,content,lights,floor,ceil}).
 
 ---@class STOREY_LINK
 ---@field kind string "stair"|"door"|"bridge"|"crossing"
@@ -514,6 +549,7 @@
 ---@field Y number
 ---@field z1? number
 ---@field z2? number
+---@field story? boolean True for fixtures emitted in a story room (ignored by base fan placement).
 
 ---@class TAK4_MOVER
 ---@field x number

@@ -1139,6 +1139,1091 @@ function C.render_openings(LEVEL, ctx, shell, plan)
 end
 
 -- ------------------------------------------------------------------------
+-- Shared story clearance / footprint helpers (surface render + gameplay)
+-- ------------------------------------------------------------------------
+
+local SURFACE_EDGE_CLEAR = 28
+local SURFACE_MOUTH_PAD  = 16
+local SURFACE_DOOR_DEPTH = 48
+local SURFACE_STAIR_DEPTH = 72
+local SURFACE_BRIDGE_DEPTH = 64
+local SURFACE_PROP_PAD   = 8
+local SURFACE_CENTER_KEEP = 8
+local SURFACE_TRIM_WIDTH = 12
+local SURFACE_TRIM_DEPTH_SHIFT = 8
+
+local function su_cell_seed(cell)
+  return type(cell) == "table" and cell.seed or nil
+end
+
+local function su_room_cells(R)
+  local cells = {}
+  if type(R) ~= "table" or type(R.cells) ~= "table" then return cells end
+  for _, cell in ipairs(R.cells) do
+    if type(cell) == "table" and type(cell.seed) == "table" then
+      cells[#cells + 1] = cell
+    end
+  end
+  return cells
+end
+
+C.room_cells = function(R) return su_room_cells(R) end
+
+local function su_room_bounds(R)
+  local x1, y1, x2, y2
+  for _, cell in ipairs(su_room_cells(R)) do
+    local S = su_cell_seed(cell)
+    if S then
+      if not x1 or S.x1 < x1 then x1 = S.x1 end
+      if not y1 or S.y1 < y1 then y1 = S.y1 end
+      if not x2 or S.x2 > x2 then x2 = S.x2 end
+      if not y2 or S.y2 > y2 then y2 = S.y2 end
+    end
+  end
+  return x1, y1, x2, y2
+end
+
+C.room_bounds = function(R) return su_room_bounds(R) end
+
+local function su_rect_intersects(a, b)
+  if type(a) ~= "table" or type(b) ~= "table" then return false end
+  if not (a.x1 and a.y1 and a.x2 and a.y2 and b.x1 and b.y1 and b.x2 and b.y2) then
+    return false
+  end
+  return a.x1 < b.x2 and a.x2 > b.x1 and a.y1 < b.y2 and a.y2 > b.y1
+end
+
+local function su_rect_overlaps_any(rect, list, pad)
+  pad = pad or 0
+  if type(list) ~= "table" then return false end
+  for _, other in ipairs(list) do
+    if su_rect_intersects(rect, {
+      x1 = other.x1 - pad, y1 = other.y1 - pad,
+      x2 = other.x2 + pad, y2 = other.y2 + pad,
+    }) then
+      return true
+    end
+  end
+  return false
+end
+
+C.rect_intersects = function(a, b) return su_rect_intersects(a, b) end
+C.rect_overlaps_any = function(rect, list, pad) return su_rect_overlaps_any(rect, list, pad) end
+
+local function su_bounds_overlap_room(R, x1, y1, x2, y2)
+  for _, cell in ipairs(su_room_cells(R)) do
+    local S = su_cell_seed(cell)
+    if S and x1 < S.x2 and x2 > S.x1 and y1 < S.y2 and y2 > S.y1 then
+      return true
+    end
+  end
+  return false
+end
+
+local function su_add_guard(list, kind, x1, y1, x2, y2, R)
+  if x2 <= x1 or y2 <= y1 then return end
+  if R and not su_bounds_overlap_room(R, x1, y1, x2, y2) then return end
+  list[#list + 1] = { x1 = x1, y1 = y1, x2 = x2, y2 = y2, kind = kind }
+end
+
+local function su_wall_side_guards(R, list, kind, dir, line, u1, u2, depth)
+  if type(dir) ~= "number" or type(line) ~= "number" or depth <= 0 then return end
+  if type(u1) ~= "number" or type(u2) ~= "number" then return end
+  local a, b = math.min(u1, u2), math.max(u1, u2)
+  if b <= a then return end
+  if dir == 2 or dir == 8 then
+    su_add_guard(list, kind, a - SURFACE_MOUTH_PAD, line - depth,
+      b + SURFACE_MOUTH_PAD, line, R)
+    su_add_guard(list, kind, a - SURFACE_MOUTH_PAD, line,
+      b + SURFACE_MOUTH_PAD, line + depth, R)
+  else
+    su_add_guard(list, kind, line - depth, a - SURFACE_MOUTH_PAD,
+      line, b + SURFACE_MOUTH_PAD, R)
+    su_add_guard(list, kind, line, a - SURFACE_MOUTH_PAD,
+      line + depth, b + SURFACE_MOUTH_PAD, R)
+  end
+end
+
+local function su_link_mouth_guards(LEVEL, R, list)
+  if not TAK4_ROOMS or type(TAK4_ROOMS.room_links) ~= "function" then return end
+  local x1, y1, x2, y2 = su_room_bounds(R)
+  if not x1 then return end
+  for _, L in ipairs(TAK4_ROOMS.room_links(LEVEL, R)) do
+    local kind = L and L.kind
+    if kind == "door" and type(L.dir) == "number" and
+       type(L.line) == "number" and type(L.center) == "number" then
+      local half = (tonumber(L.width) or 192) / 2
+      su_wall_side_guards(R, list, "door", L.dir, L.line,
+        L.center - half, L.center + half, SURFACE_DOOR_DEPTH)
+    elseif kind == "stair" and type(L.dir) == "number" and
+           type(L.center) == "number" then
+      local center = L.center
+      local width = tonumber(L.width) or 192
+      if L.from == R and type(L.departure) == "number" then
+        center = L.departure
+        width = math.max(width, 224)
+      end
+      local half = width / 2
+      local line
+      if L.dir == 2 then line = y1 + 8
+      elseif L.dir == 8 then line = y2 - 8
+      elseif L.dir == 4 then line = x1 + 8
+      elseif L.dir == 6 then line = x2 - 8 end
+      if line then
+        su_wall_side_guards(R, list, "stair", L.dir, line,
+          center - half, center + half, SURFACE_STAIR_DEPTH)
+      end
+    elseif kind == "bridge" then
+      local ex, ey
+      if L.from == R then ex, ey = L.ax, L.ay
+      elseif L.to == R then ex, ey = L.bx, L.by end
+      if type(ex) == "number" and type(ey) == "number" then
+        local half = (tonumber(L.width) or 192) / 2 + 16
+        local depth = SURFACE_BRIDGE_DEPTH
+        local axis = L.axis
+        if axis == "x" then
+          su_add_guard(list, "bridge", ex - depth, ey - half,
+            ex + depth, ey + half, R)
+        elseif axis == "y" then
+          su_add_guard(list, "bridge", ex - half, ey - depth,
+            ex + half, ey + depth, R)
+        else
+          su_add_guard(list, "bridge", ex - half, ey - half,
+            ex + half, ey + half, R)
+        end
+      end
+    end
+  end
+end
+
+-- Core story placements guards (mouths, solids, moving/reserved spans).
+-- Floor dressing/surface content footprints are appended by callers.
+function C.room_guards(LEVEL, R)
+  local out = {}
+  if type(R) ~= "table" then return out end
+  local shell = R.story_shell
+  if type(shell) == "table" then
+    for _, op in ipairs(shell.openings or {}) do
+      if type(op) == "table" and op.dir and op.line then
+        su_wall_side_guards(R, out, "opening", op.dir, op.line,
+          op.u1, op.u2, SURFACE_DOOR_DEPTH)
+      end
+    end
+    for _, op in ipairs(shell.doors or {}) do
+      if type(op) == "table" and op.dir and op.line and op.center then
+        local half = (tonumber(op.width) or 192) / 2
+        su_wall_side_guards(R, out, "door", op.dir, op.line,
+          op.center - half, op.center + half, SURFACE_DOOR_DEPTH)
+      end
+    end
+    for _, cut in ipairs(shell.stair_cuts or {}) do
+      if type(cut) == "table" and cut.dir and cut.line then
+        su_wall_side_guards(R, out, "stair", cut.dir, cut.line,
+          cut.u1, cut.u2, SURFACE_STAIR_DEPTH)
+      end
+    end
+  end
+
+  local edges = R.story_edges and R.story_edges.floor
+  if type(edges) == "table" then
+    for dir, byline in pairs(edges) do
+      if type(byline) == "table" then
+        for line, bucket in pairs(byline) do
+          if type(bucket) == "table" then
+            for _, op in ipairs(bucket.openings or {}) do
+              if type(op) == "table" then
+                su_wall_side_guards(R, out, "opening", dir, line,
+                  op.u1, op.u2, SURFACE_DOOR_DEPTH)
+              end
+            end
+            for _, door in ipairs(bucket.doors or {}) do
+              if type(door) == "table" and door.center then
+                local half = (tonumber(door.width) or 192) / 2
+                su_wall_side_guards(R, out, "door", dir, line,
+                  door.center - half, door.center + half, SURFACE_DOOR_DEPTH)
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  su_link_mouth_guards(LEVEL, R, out)
+
+  for _, ent in ipairs(R.solid_ents or {}) do
+    if type(ent) == "table" and ent.x and ent.y then
+      local r = (tonumber(ent.r) or 32) + 8
+      su_add_guard(out, "solid", ent.x - r, ent.y - r,
+        ent.x + r, ent.y + r, R)
+    end
+  end
+
+  local floor_h, ceil_h = R.floor_h, R.ceil_h
+  if type(floor_h) == "number" and type(ceil_h) == "number" then
+    for _, mov in ipairs(LEVEL and LEVEL.tak4_motion or {}) do
+      if type(mov) == "table" and mov.x1 and mov.y1 and mov.x2 and mov.y2 then
+        local z1 = tonumber(mov.z1) or floor_h
+        local z2 = tonumber(mov.z2) or z1
+        if z1 < ceil_h and z2 > floor_h + 4 then
+          su_add_guard(out, "motion", mov.x1 - 16, mov.y1 - 16,
+            mov.x2 + 16, mov.y2 + 16, R)
+        end
+      end
+    end
+  end
+
+  for _, cell in ipairs(su_room_cells(R)) do
+    local S = su_cell_seed(cell)
+    if S and type(floor_h) == "number" and type(ceil_h) == "number" then
+      for _, sp in ipairs(S.z_spans or {}) do
+        local kind = sp.kind
+        if kind == "machinery" or kind == "crossing" or kind == "stair" or
+           kind == "bridge" then
+          if (sp.z1 or 0) < ceil_h - 16 and (sp.z2 or 0) > floor_h + 8 and
+             sp.owner ~= R then
+            su_add_guard(out, "span", S.x1, S.y1, S.x2, S.y2, nil)
+          end
+        end
+      end
+    end
+  end
+  return out
+end
+
+-- Small keep-out boxes around story cell centers. check_storeys probes each
+-- cell center for headroom, and navigation anchors route through them.
+function C.center_guards(R, radius)
+  local out = {}
+  local r = radius or SURFACE_CENTER_KEEP
+  for _, cell in ipairs(su_room_cells(R)) do
+    local S = su_cell_seed(cell)
+    local mx = (type(S.mid_x) == "number" and S.mid_x) or (S.x1 + S.x2) / 2
+    local my = (type(S.mid_y) == "number" and S.mid_y) or (S.y1 + S.y2) / 2
+    out[#out + 1] = { x1 = mx - r, y1 = my - r, x2 = mx + r, y2 = my + r,
+                      kind = "center" }
+  end
+  return out
+end
+
+-- Actual physical prefab footprint/height. Uses the authored .map bbox when
+-- available (through the shared prefab loader) and falls back to the logical
+-- point size/height declarations in standalone tests.
+function C.prefab_metrics(LEVEL, def)
+  if type(def) ~= "table" then return nil end
+  if def._tak4_metrics then return def._tak4_metrics end
+  local raw = def._tak4_bbox
+  if type(raw) ~= "table" and type(Fab_load_map) == "function" and
+     type(def.file) == "string" then
+    local ok, fab = pcall(function()
+      if def.file:match("%.map$") then return Fab_load_map(def) end
+      if type(Fab_load_wad) == "function" then return Fab_load_wad(def) end
+      return nil
+    end)
+    if ok and type(fab) == "table" and type(fab.bbox) == "table" then
+      raw = fab.bbox
+    end
+  end
+  local b
+  if type(raw) == "table" then
+    b = {
+      x1 = tonumber(raw.x1) or 0, y1 = tonumber(raw.y1) or 0,
+      x2 = tonumber(raw.x2) or 0, y2 = tonumber(raw.y2) or 0,
+      z1 = tonumber(raw.z1) or 0, z2 = tonumber(raw.z2) or 0,
+    }
+  else
+    local size = tonumber(def.size) or 0
+    b = {
+      x1 = 0, y1 = 0, x2 = size, y2 = size,
+      z1 = 0, z2 = tonumber(def.height) or size,
+    }
+  end
+  local m = {
+    bbox = b,
+    x1 = b.x1, y1 = b.y1, x2 = b.x2, y2 = b.y2,
+    z1 = b.z1, z2 = b.z2,
+    dx = b.x2 - b.x1, dy = b.y2 - b.y1,
+    height = math.max(b.z2, 0) - math.min(b.z1, 0),
+    size = tonumber(def.size) or 0,
+  }
+  def._tak4_metrics = m
+  return m
+end
+
+local function su_cell_side_boundary(R, ctx, cell, dir)
+  local S = su_cell_seed(cell)
+  if type(S) ~= "table" then return true end
+  local N
+  if ctx and type(ctx.neighbor) == "function" then
+    N = ctx:neighbor(S, dir, nil)
+  end
+  if not N then return true end
+  local Ncell = ctx and type(ctx.cell_of_seed) == "function"
+    and ctx:cell_of_seed(N) or nil
+  if Ncell then return Ncell.room ~= R end
+  return true
+end
+
+local function su_cell_inner_rect(R, ctx, cell, inset)
+  local S = su_cell_seed(cell)
+  if type(S) ~= "table" then return nil end
+  local x1, y1, x2, y2 = S.x1, S.y1, S.x2, S.y2
+  if su_cell_side_boundary(R, ctx, cell, 4) then x1 = x1 + inset end
+  if su_cell_side_boundary(R, ctx, cell, 6) then x2 = x2 - inset end
+  if su_cell_side_boundary(R, ctx, cell, 2) then y1 = y1 + inset end
+  if su_cell_side_boundary(R, ctx, cell, 8) then y2 = y2 - inset end
+  if x2 - x1 < 16 or y2 - y1 < 16 then return nil end
+  return { x1 = x1, y1 = y1, x2 = x2, y2 = y2, cell = cell }
+end
+
+local function su_room_inner_rect(LEVEL, R, ctx, inset)
+  local cells = su_room_cells(R)
+  if #cells == 0 then return nil end
+  local bx1, by1, bx2, by2 = su_room_bounds(R)
+  if not bx1 then return nil end
+  -- Story rooms are rectangular cell grids; verify coverage before using the
+  -- merged room rectangle so irregular synthetic footprints can fall back.
+  local seen, count = {}, 0
+  local ok = true
+  for _, cell in ipairs(cells) do
+    local S = su_cell_seed(cell)
+    local sx = cell.sx or (S and S.sx)
+    local sy = cell.sy or (S and S.sy)
+    if not sx or not sy then ok = false break end
+    local key = sx .. ":" .. sy
+    if seen[key] then ok = false break end
+    seen[key] = true
+    count = count + 1
+  end
+  if ok then
+    local sw = math.floor((bx2 - bx1) / 128 + 0.5)
+    local sh = math.floor((by2 - by1) / 128 + 0.5)
+    if sw < 1 or sh < 1 or sw * sh ~= count then ok = false end
+  end
+  if ok then
+    return {
+      x1 = bx1 + inset, y1 = by1 + inset,
+      x2 = bx2 - inset, y2 = by2 - inset,
+    }
+  end
+  return nil
+end
+
+local function su_split_rect_by_guard(rect, g, out)
+  if not su_rect_intersects(rect, g) then
+    out[#out + 1] = rect
+    return
+  end
+  local x1, y1, x2, y2 = rect.x1, rect.y1, rect.x2, rect.y2
+  local cell = rect.cell
+  if g.x1 > x1 then
+    out[#out + 1] = { x1 = x1, y1 = y1, x2 = math.min(x2, g.x1), y2 = y2,
+                      cell = cell }
+  end
+  if g.x2 < x2 then
+    out[#out + 1] = { x1 = math.max(x1, g.x2), y1 = y1, x2 = x2, y2 = y2,
+                      cell = cell }
+  end
+  local ix1, ix2 = math.max(x1, g.x1), math.min(x2, g.x2)
+  if ix2 > ix1 then
+    if g.y1 > y1 then
+      out[#out + 1] = { x1 = ix1, y1 = y1, x2 = ix2,
+                        y2 = math.min(y2, g.y1), cell = cell }
+    end
+    if g.y2 < y2 then
+      out[#out + 1] = { x1 = ix1, y1 = math.max(y1, g.y2), x2 = ix2,
+                        y2 = y2, cell = cell }
+    end
+  end
+end
+
+local function su_split_rects(rects, guards, pad)
+  pad = pad or 0
+  for _, g in ipairs(guards or {}) do
+    local pg = pad ~= 0 and {
+      x1 = g.x1 - pad, y1 = g.y1 - pad,
+      x2 = g.x2 + pad, y2 = g.y2 + pad,
+    } or g
+    local next_rects = {}
+    for _, r in ipairs(rects) do
+      su_split_rect_by_guard(r, pg, next_rects)
+    end
+    rects = next_rects
+    if #rects == 0 then break end
+  end
+  local min_size = 16
+  local cleaned = {}
+  for _, r in ipairs(rects) do
+    if r.x2 - r.x1 >= min_size and r.y2 - r.y1 >= min_size then
+      cleaned[#cleaned + 1] = r
+    end
+  end
+  return cleaned
+end
+
+function C.free_rects(LEVEL, R, guards, opts)
+  opts = opts or {}
+  local inset = opts.inset or SURFACE_EDGE_CLEAR
+  local ctx = opts.ctx or C.for_room(LEVEL, R)
+  local rects = {}
+  local whole = su_room_inner_rect(LEVEL, R, ctx, inset)
+  if whole then
+    rects[1] = whole
+  else
+    for _, cell in ipairs(su_room_cells(R)) do
+      local r = su_cell_inner_rect(R, ctx, cell, inset)
+      if r then rects[#rects + 1] = r end
+    end
+  end
+  if opts.min_height and R.ceil_h and R.floor_h and
+     R.ceil_h - R.floor_h < opts.min_height - 0.5 then
+    return {}
+  end
+  return su_split_rects(rects, guards, opts.pad or 0)
+end
+
+local function su_rotated_rect(m, dir, ax, ay)
+  if dir == 2 then
+    return { x1 = ax + m.x1, y1 = ay + m.y1, x2 = ax + m.x2, y2 = ay + m.y2 }
+  elseif dir == 6 then
+    return { x1 = ax - m.y2, y1 = ay + m.x1, x2 = ax - m.y1, y2 = ay + m.x2 }
+  elseif dir == 4 then
+    return { x1 = ax + m.y1, y1 = ay - m.x2, x2 = ax + m.y2, y2 = ay - m.x1 }
+  else
+    return { x1 = ax - m.x2, y1 = ay - m.y2, x2 = ax - m.x1, y2 = ay - m.y1 }
+  end
+end
+
+local function su_anchor_for_rect(m, dir, rect)
+  if dir == 2 then
+    return rect.x1 - m.x1, rect.y1 - m.y1
+  elseif dir == 8 then
+    return rect.x1 + m.x2, rect.y1 + m.y2
+  elseif dir == 6 then
+    return rect.x1 + m.y2, rect.y1 - m.x1
+  else
+    return rect.x1 - m.y1, rect.y1 + m.x2
+  end
+end
+
+local function su_rotated_size(m, dir)
+  if dir == 2 or dir == 8 then return m.dx, m.dy end
+  return m.dy, m.dx
+end
+
+C.rotated_rect = function(m, dir, ax, ay)
+  return su_rotated_rect(m, dir, ax, ay)
+end
+C.anchor_for_rect = function(m, dir, rect)
+  return su_anchor_for_rect(m, dir, rect)
+end
+
+function C.trace_rect_clear(LEVEL, R, rect, z)
+  if type(gui) ~= "table" or type(gui.trace_ray) ~= "function" then
+    return true
+  end
+  local x1, y1 = rect.x1 + 2, rect.y1 + 2
+  local x2, y2 = rect.x2 - 2, rect.y2 - 2
+  local mx, my = (x1 + x2) / 2, (y1 + y2) / 2
+  local height = math.min(96, math.max(32, (R.ceil_h or (z + 128)) - z - 16))
+  local points = {
+    { mx, my }, { x1, y1 }, { x2, y1 }, { x1, y2 }, { x2, y2 },
+  }
+  for _, p in ipairs(points) do
+    local top = math.min(z + height, (R.ceil_h or (z + 128)) - 8)
+    if top > z + 8 and gui.trace_ray(p[1], p[2], z + 8, p[1], p[2], top, "p") then
+      return false
+    end
+    if not gui.trace_ray(p[1], p[2], z + 8, p[1], p[2], z - 24, "p") then
+      return false
+    end
+  end
+  return true
+end
+
+local SU_DIR_ORDER = { 2, 6, 8, 4 }
+
+-- Find a guard-free, center-safe placement for a prefab's actual physical
+-- footprint. Uses the shared story context (never global SEEDS).
+function C.find_prefab_spot(LEVEL, R, def, opts)
+  opts = opts or {}
+  if type(R) ~= "table" or type(def) ~= "table" then return nil end
+  local m = C.prefab_metrics(LEVEL, def)
+  if not m or m.dx <= 0 or m.dy <= 0 then return nil end
+  local floor_h = opts.floor_h or R.floor_h or 0
+  local ceil_h = opts.ceil_h or R.ceil_h or (floor_h + 144)
+  local clear = ceil_h - floor_h
+  if m.z1 < -0.5 then return nil end
+  if m.z2 > clear - 4 then return nil end
+  local guards = {}
+  for _, g in ipairs(opts.guards or {}) do guards[#guards + 1] = g end
+  if opts.center_keep ~= false then
+    for _, g in ipairs(C.center_guards(R, opts.center_radius or SURFACE_CENTER_KEEP)) do
+      guards[#guards + 1] = g
+    end
+  end
+  local rects = C.free_rects(LEVEL, R, guards, {
+    pad = opts.pad or 0,
+    inset = opts.inset or SURFACE_EDGE_CLEAR,
+    ctx = opts.ctx,
+  })
+  if #rects == 0 then return nil end
+  local bx1, by1, bx2, by2 = su_room_bounds(R)
+  local function wall_score(r)
+    local score = 0
+    if math.abs(r.x1 - (bx1 + (opts.inset or SURFACE_EDGE_CLEAR))) < 0.6 or
+       math.abs(r.x1 - bx1) < 0.6 then score = score + 1 end
+    if math.abs(r.x2 - (bx2 - (opts.inset or SURFACE_EDGE_CLEAR))) < 0.6 or
+       math.abs(r.x2 - bx2) < 0.6 then score = score + 1 end
+    if math.abs(r.y1 - (by1 + (opts.inset or SURFACE_EDGE_CLEAR))) < 0.6 or
+       math.abs(r.y1 - by1) < 0.6 then score = score + 1 end
+    if math.abs(r.y2 - (by2 - (opts.inset or SURFACE_EDGE_CLEAR))) < 0.6 or
+       math.abs(r.y2 - by2) < 0.6 then score = score + 1 end
+    return score
+  end
+  table.sort(rects, function(a, b)
+    local sa, sb = wall_score(a), wall_score(b)
+    if sa ~= sb then return sa > sb end
+    local aa, ab = (a.x2 - a.x1) * (a.y2 - a.y1), (b.x2 - b.x1) * (b.y2 - b.y1)
+    if aa ~= ab then return aa > ab end
+    if math.abs(a.y1 - b.y1) > 0.01 then return a.y1 < b.y1 end
+    if math.abs(a.x1 - b.x1) > 0.01 then return a.x1 < b.x1 end
+    return (a.x2 - a.x1) > (b.x2 - b.x1)
+  end)
+  local seen = {}
+  local function try_rect(fr, dir, X, Y, rw, rh)
+    if X < fr.x1 - 0.01 or Y < fr.y1 - 0.01 or
+       X + rw > fr.x2 + 0.01 or Y + rh > fr.y2 + 0.01 then return nil end
+    local key = string.format("%d:%.2f:%.2f:%.2f:%.2f", dir, X, Y, rw, rh)
+    if seen[key] then return nil end
+    seen[key] = true
+    local rect = { x1 = X, y1 = Y, x2 = X + rw, y2 = Y + rh }
+    local ax, ay = su_anchor_for_rect(m, dir, rect)
+    local actual = su_rotated_rect(m, dir, ax, ay)
+    if math.abs(actual.x1 - rect.x1) > 0.6 or
+       math.abs(actual.y1 - rect.y1) > 0.6 or
+       math.abs(actual.x2 - rect.x2) > 0.6 or
+       math.abs(actual.y2 - rect.y2) > 0.6 then return nil end
+    if opts.trace ~= false and not C.trace_rect_clear(LEVEL, R, actual, floor_h) then
+      return nil
+    end
+    return {
+      x1 = actual.x1, y1 = actual.y1, x2 = actual.x2, y2 = actual.y2,
+      dir = dir, ax = ax, ay = ay, def = def, metrics = m,
+      z1 = floor_h, z2 = floor_h + math.max(0, m.z2),
+    }
+  end
+  for _, fr in ipairs(rects) do
+    for _, dir in ipairs(SU_DIR_ORDER) do
+      local rw, rh = su_rotated_size(m, dir)
+      if rw <= fr.x2 - fr.x1 + 0.01 and rh <= fr.y2 - fr.y1 + 0.01 then
+        local xs = { fr.x1, fr.x2 - rw }
+        local ys = { fr.y1, fr.y2 - rh }
+        -- Prefer corners touching the outer room bounds first.
+        for _, Y in ipairs(ys) do
+          for _, X in ipairs(xs) do
+            local spot = try_rect(fr, dir, X, Y, rw, rh)
+            if spot then return spot end
+          end
+        end
+      end
+    end
+  end
+  return nil
+end
+
+-- Shared decor kit lottery wrapper: uses Fab_pick with the requested size
+-- class and retries a bounded number of times when a larger class is wanted,
+-- so rooms receive a mix of small and larger non-blocking kits.
+function C.pick_decor_prefab(LEVEL, R, class_size, opts)
+  opts = opts or {}
+  if type(Fab_pick) ~= "function" then return nil end
+  local attempts = opts.attempts or (class_size > 32 and 3 or 1)
+  local reqs = {
+    kind = "decor",
+    where = "point",
+    size = class_size,
+    height = opts.height or ((R and R.ceil_h and R.floor_h) and
+      math.max(64, R.ceil_h - R.floor_h - 8) or 136),
+    env = opts.env,
+  }
+  if reqs.env == nil and R and type(R.get_env) == "function" then
+    local ok, env = pcall(function() return R:get_env() end)
+    if ok then reqs.env = env end
+  end
+  if reqs.env == nil then reqs.env = "building" end
+  if R and R.theme and R.theme.theme_override then
+    reqs.theme_override = R.theme.theme_override
+  end
+  local max_height = opts.max_height or
+    ((R and R.ceil_h and R.floor_h) and (R.ceil_h - R.floor_h - 4) or 128)
+  local last, last_m
+  for _ = 1, attempts do
+    local def = Fab_pick(LEVEL, reqs, "none_ok")
+    if not def and opts.fallback_env then
+      reqs.env = nil
+      def = Fab_pick(LEVEL, reqs, "none_ok")
+    end
+    if def then
+      local m = C.prefab_metrics(LEVEL, def)
+      if m and m.z1 >= -0.5 and m.z2 <= max_height and m.height <= max_height then
+        last, last_m = def, m
+        if (tonumber(def.size) or 0) >= class_size then
+          return def, m
+        end
+      end
+    end
+  end
+  if class_size <= 32 and last then
+    return last, last_m
+  end
+  return nil
+end
+
+-- ------------------------------------------------------------------------
+-- Story floor/ceiling content: trim/sink bands, floor prefab, lighting
+-- ------------------------------------------------------------------------
+
+local function story_theme_for(LEVEL, R)
+  local theme = R and R.theme
+  if type(theme) == "table" then return theme end
+  local name = LEVEL and LEVEL.theme_name
+  if name and type(GAME) == "table" and type(GAME.THEMES) == "table" then
+    return GAME.THEMES[name]
+  end
+  return nil
+end
+
+local function story_trim_material(LEVEL, R)
+  local prefix = story_wall_prefix(LEVEL)
+  local mat = prefix .. "trim"
+  if type(GAME) == "table" and type(GAME.MATERIALS) == "table" then
+    if not GAME.MATERIALS[mat] then
+      mat = (R and (R.main_tex or R.floor_mat)) or "wall"
+    end
+  end
+  return mat, prefix
+end
+
+local function su_interval_subtract(a, b, cuts)
+  if b <= a then return {} end
+  local list = {}
+  for _, c in ipairs(cuts or {}) do
+    local x, y = math.max(a, c[1]), math.min(b, c[2])
+    if y > x then list[#list + 1] = { x, y } end
+  end
+  table.sort(list, function(p, q)
+    if p[1] ~= q[1] then return p[1] < q[1] end
+    return p[2] < q[2]
+  end)
+  local out = {}
+  local cur = a
+  for _, c in ipairs(list) do
+    if c[1] > cur + 0.01 then out[#out + 1] = { cur, c[1] } end
+    if c[2] > cur then cur = c[2] end
+  end
+  if b > cur + 0.01 then out[#out + 1] = { cur, b } end
+  return out
+end
+
+local function su_plan_trim(LEVEL, ctx, chunk, plan, guards)
+  local R = chunk.story_room
+  local where = chunk.kind == "story_ceil" and "ceil" or "floor"
+  local floor_h = ctx.floor_h or R.floor_h or 0
+  local ceil_h = ctx.ceil_h or R.ceil_h or (floor_h + 144)
+  local material = story_trim_material(LEVEL, R) or "wall"
+  local edges = R.story_edges and R.story_edges.floor
+  if type(edges) ~= "table" then return end
+  local cell_by_seed = {}
+  for _, cell in ipairs(R.cells or {}) do
+    if type(cell) == "table" and cell.seed then cell_by_seed[cell.seed] = cell end
+  end
+  local function boundary_cell_range(S, dir)
+    if dir == 2 or dir == 8 then return S.x1, S.x2 end
+    return S.y1, S.y2
+  end
+  local bx1, by1, bx2, by2 = su_room_bounds(R)
+  if not bx1 then return end
+  local cx, cy = (bx1 + bx2) / 2, (by1 + by2) / 2
+  local dirs = {}
+  for dir in pairs(edges) do dirs[#dirs + 1] = dir end
+  table.sort(dirs)
+  for _, dir in ipairs(dirs) do
+    local byline = edges[dir]
+    if type(byline) == "table" then
+      local lines = {}
+      for line in pairs(byline) do lines[#lines + 1] = line end
+      table.sort(lines)
+      for _, line in ipairs(lines) do
+        local bucket = byline[line]
+        if type(bucket) == "table" and type(bucket.runs) == "table" then
+          local horizontal = dir == 2 or dir == 8
+          local sign
+          if horizontal then
+            sign = (cy > line) and 1 or -1
+          else
+            sign = (cx > line) and 1 or -1
+          end
+          local face = line + sign * SURFACE_TRIM_DEPTH_SHIFT
+          local band1 = math.min(face, face + sign * SURFACE_TRIM_WIDTH)
+          local band2 = math.max(face, face + sign * SURFACE_TRIM_WIDTH)
+          for _, run in ipairs(bucket.runs) do
+            if type(run) == "table" and run.kind == "wall" and
+               type(run.u1) == "number" and type(run.u2) == "number" and
+               type(run.z1) == "number" and type(run.z2) == "number" and
+               ((where == "floor" and run.z1 <= floor_h + 0.5) or
+                (where == "ceil" and run.z2 >= ceil_h - 0.5)) then
+              local a, b = math.min(run.u1, run.u2), math.max(run.u1, run.u2)
+              local lo, hi
+              if horizontal then lo, hi = bx1 + SURFACE_EDGE_CLEAR, bx2 - SURFACE_EDGE_CLEAR
+              else lo, hi = by1 + SURFACE_EDGE_CLEAR, by2 - SURFACE_EDGE_CLEAR end
+              a, b = math.max(a, lo), math.min(b, hi)
+              if b - a >= 12 then
+                local cuts = {}
+                local function add_cut(u1, u2, pad)
+                  if type(u1) ~= "number" or type(u2) ~= "number" then return end
+                  pad = pad or 0
+                  cuts[#cuts + 1] = {
+                    math.min(u1, u2) - pad, math.max(u1, u2) + pad,
+                  }
+                end
+                local shell = R.story_shell
+                if type(shell) == "table" then
+                  for _, op in ipairs(shell.openings or {}) do
+                    if type(op) == "table" and op.dir == dir and
+                       type(op.line) == "number" and
+                       math.abs(op.line - line) <= 2 then
+                      add_cut(op.u1, op.u2, 8)
+                    end
+                  end
+                  for _, door in ipairs(shell.doors or {}) do
+                    if type(door) == "table" and door.dir == dir and
+                       type(door.line) == "number" and
+                       math.abs(door.line - line) <= 2 and
+                       type(door.center) == "number" then
+                      local half = (tonumber(door.width) or 192) / 2
+                      add_cut(door.center - half, door.center + half, 8)
+                    end
+                  end
+                  for _, cut in ipairs(shell.stair_cuts or {}) do
+                    if type(cut) == "table" and cut.dir == dir and
+                       type(cut.line) == "number" and
+                       math.abs(cut.line - line) <= 2 then
+                      add_cut(cut.u1, cut.u2, 8)
+                    end
+                  end
+                end
+                for _, op in ipairs(bucket.openings or {}) do
+                  if type(op) == "table" then
+                    add_cut(op.u1, op.u2, 8)
+                  end
+                end
+                -- Actual exposed story window prefabs cut full-height wall
+                -- bays; skip those exact trim intervals so trim never touches
+                -- window geometry. (plan_shell is cached and deterministic.)
+                if R.story_shell and type(C.plan_shell) == "function" then
+                  local shell_plan = C.plan_shell(LEVEL, ctx, R.story_shell)
+                  for _, win in ipairs((shell_plan and shell_plan.windows) or {}) do
+                    if type(win) == "table" and win.dir == dir and
+                       type(win.line) == "number" and
+                       math.abs(win.line - line) <= 2 then
+                      add_cut(win.u1, win.u2, 4)
+                    end
+                  end
+                end
+                -- Project existing clearance guards onto the trim strip.
+                for _, g in ipairs(guards or {}) do
+                  if type(g) == "table" and g.x1 and g.y1 and g.x2 and g.y2 then
+                    local strip = horizontal and {
+                      x1 = a, y1 = band1, x2 = b, y2 = band2,
+                    } or {
+                      x1 = band1, y1 = a, x2 = band2, y2 = b,
+                    }
+                    if su_rect_intersects(strip, g) then
+                      if horizontal then add_cut(g.x1, g.x2, 4)
+                      else add_cut(g.y1, g.y2, 4) end
+                    end
+                  end
+                end
+                local pieces = su_interval_subtract(a, b, cuts)
+                for _, piece in ipairs(pieces) do
+                  local p1, p2 = piece[1], piece[2]
+                  if p2 - p1 >= 12 then
+                    local x1, y1, x2, y2
+                    if horizontal then
+                      x1, x2, y1, y2 = p1, p2, band1, band2
+                    else
+                      y1, y2, x1, x2 = p1, p2, band1, band2
+                    end
+                    plan.trims[#plan.trims + 1] = {
+                      x1 = x1, y1 = y1, x2 = x2, y2 = y2,
+                      z1 = where == "floor" and floor_h or (ceil_h - 1),
+                      z2 = where == "floor" and (floor_h + 1) or ceil_h,
+                      material = material, where = where, dir = dir,
+                    }
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+local function su_plan_floor_content(LEVEL, ctx, chunk, plan, guards)
+  local R = chunk.story_room
+  if R.tak4_budget and R.tak4_budget_used and
+     (tonumber(R.tak4_budget_used.dressing) or 0) >=
+     (tonumber(R.tak4_budget.dressing) or 0) then
+    return
+  end
+  local floor_h = ctx.floor_h or R.floor_h or 0
+  local ceil_h = ctx.ceil_h or R.ceil_h or (floor_h + 144)
+  local clear = ceil_h - floor_h
+  local max_size = (R.cells and #R.cells >= 6) and 64 or 32
+  local classes = max_size >= 64 and { 64, 32 } or { 32 }
+  for _, class_size in ipairs(classes) do
+    local def, m = C.pick_decor_prefab(LEVEL, R, class_size, {
+      height = math.max(64, clear - 8),
+      max_height = clear - 4,
+      fallback_env = true,
+    })
+    if def and m then
+      local spot = C.find_prefab_spot(LEVEL, R, def, {
+        guards = guards,
+        pad = SURFACE_PROP_PAD,
+        ctx = ctx,
+        floor_h = floor_h,
+        ceil_h = ceil_h,
+      })
+      if spot then
+        spot.kind = "floor_content"
+        plan.content[#plan.content + 1] = spot
+        return
+      end
+    end
+  end
+end
+
+local function su_light_fits_def(LEVEL, R, def, floor_h, ceil_h)
+  if type(TAK4_LIGHT) ~= "table" or type(def) ~= "table" then return nil end
+  local resolved = TAK4_LIGHT.resolve(def)
+  if not resolved then return nil end
+  local top = TAK4_LIGHT.fixture_local_top(resolved)
+  local clear = ceil_h - floor_h
+  if type(top) ~= "number" or top < 0 or top > clear - 128 then return nil end
+  if top <= 0 then return nil end
+  return top, resolved
+end
+
+local function su_plan_ceiling_lights(LEVEL, ctx, chunk, plan, guards)
+  local R = chunk.story_room
+  if type(TAK4_LIGHT) ~= "table" or type(TAK4_LIGHT.select) ~= "function" then
+    return
+  end
+  local floor_h = ctx.floor_h or R.floor_h or 0
+  local ceil_h = ctx.ceil_h or R.ceil_h or (floor_h + 144)
+  local clear = ceil_h - floor_h
+  if clear < 144 then return end
+  local cells = su_room_cells(R)
+  table.sort(cells, function(a, b)
+    local sa, sb = su_cell_seed(a), su_cell_seed(b)
+    if sa.sx ~= sb.sx then return sa.sx < sb.sx end
+    if sa.sy ~= sb.sy then return sa.sy < sb.sy end
+    return false
+  end)
+  local theme = story_theme_for(LEVEL, R)
+  local prob = tonumber(theme and theme.ceil_light_prob) or 55
+  prob = math.clamp(0, prob + 25 + (R.is_annex and 5 or 0), 100)
+  local units = (R.tak4_budget and tonumber(R.tak4_budget.units)) or
+    math.max(1, math.ceil(#cells / 4))
+  local max_lights = math.max(1, math.floor(units * (R.is_annex and 2 or 1)))
+  if max_lights > #cells then max_lights = #cells end
+  local placed = 0
+  local attempted = 0
+  for _, cell in ipairs(cells) do
+    if placed >= max_lights then break end
+    local S = su_cell_seed(cell)
+    local cx = (type(S.mid_x) == "number" and S.mid_x) or (S.x1 + S.x2) / 2
+    local cy = (type(S.mid_y) == "number" and S.mid_y) or (S.y1 + S.y2) / 2
+    local half = 32
+    local light_rect = { x1 = cx - half, y1 = cy - half,
+                         x2 = cx + half, y2 = cy + half }
+    local blocked = su_rect_overlaps_any(light_rect, guards, 0)
+    if not blocked then
+      attempted = attempted + 1
+      local roll = (attempted == 1) or rand.odds(prob)
+      if roll then
+        for _ = 1, 3 do
+          local candidate = TAK4_LIGHT.select(LEVEL, R, {
+            floor_h = floor_h, ceil_h = ceil_h,
+            env = (type(R.get_env) == "function" and R:get_env()) or "building",
+          })
+          if not candidate then break end
+          local top = su_light_fits_def(LEVEL, R, candidate, floor_h, ceil_h)
+          if top then
+            plan.lights[#plan.lights + 1] = {
+              def = candidate, x = cx, y = cy, dir = 2,
+              fixture_top = top,
+            }
+            placed = placed + 1
+            break
+          end
+        end
+      end
+    end
+  end
+end
+
+local function with_surface_stream(LEVEL, R, chunk, fn)
+  if type(rand) == "table" and type(rand.with_stream) == "function" then
+    local key = table.concat({
+      "tak4-story-surface",
+      tostring(LEVEL and LEVEL.id or 0),
+      tostring(LEVEL and LEVEL.tak4_retry or 0),
+      tostring(R and R.id or ""),
+      tostring(R and R.story_index or 0),
+      tostring((R and R.floor_h) or 0),
+      tostring(chunk and chunk.kind or ""),
+    }, ":")
+    return rand.with_stream(key, fn)
+  end
+  return fn()
+end
+
+function C.plan_surface(LEVEL, ctx, chunk)
+  if type(chunk) ~= "table" then return nil end
+  if chunk._story_surface_plan then return chunk._story_surface_plan end
+  local R = chunk.story_room
+  if type(R) ~= "table" then return nil end
+  local function build()
+    local plan = {
+      kind = chunk.kind,
+      trims = {},
+      content = {},
+      lights = {},
+      material = story_trim_material(LEVEL, R),
+    }
+    local guards = C.room_guards(LEVEL, R)
+    for _, rect in ipairs(R._tak4_surface_rects or {}) do
+      guards[#guards + 1] = rect
+    end
+    su_plan_trim(LEVEL, ctx, chunk, plan, guards)
+    if chunk.kind == "story_floor" then
+      su_plan_floor_content(LEVEL, ctx, chunk, plan, guards)
+    elseif chunk.kind == "story_ceil" then
+      su_plan_ceiling_lights(LEVEL, ctx, chunk, plan, guards)
+    end
+    return plan
+  end
+  local plan = with_surface_stream(LEVEL, R, chunk, build)
+  chunk._story_surface_plan = plan
+  return plan
+end
+
+function C.render_surface(LEVEL, ctx, chunk)
+  if type(chunk) ~= "table" then return nil end
+  if chunk._story_surface_emitted then return chunk._story_surface_plan end
+  local R = chunk.story_room
+  if type(R) ~= "table" then return nil end
+  ctx = ctx or C.for_room(LEVEL, R)
+  local plan = C.plan_surface(LEVEL, ctx, chunk)
+  if not plan then return nil end
+  chunk._story_surface_emitted = true
+
+  local had_marker = LEVEL._tak4_story_render_room
+  LEVEL._tak4_story_render_room = R
+  local pushed = false
+  if type(Ambient_push) == "function" and type(Ambient_pop) == "function" then
+    Ambient_push((ctx.host_area and ctx.host_area.lighting) or 144)
+    pushed = true
+  end
+  for _, b in ipairs(plan.trims or {}) do
+    if type(TAK4_GEOMETRY) == "table" and type(TAK4_GEOMETRY.slab) == "function" and
+       type(Trans) == "table" and type(Trans.box_transform) == "function" then
+      local T = Trans.box_transform(b.x1, b.y1, b.x2, b.y2, b.z1, 2)
+      T.fitted_z = b.z2 - b.z1
+      TAK4_GEOMETRY.slab(LEVEL, T, b.material, b.material, b.material)
+    end
+  end
+  local skin = story_prefab_skin(ctx, nil, story_wall_prefix(LEVEL))
+  for _, c in ipairs(plan.content or {}) do
+    if type(Fabricate) == "function" and type(Trans) == "table" and
+       type(Trans.spot_transform) == "function" then
+      local T = Trans.spot_transform(c.ax, c.ay, R.floor_h or 0, c.dir)
+      Fabricate(LEVEL, R, c.def, T, { skin })
+      R._tak4_surface_rects = R._tak4_surface_rects or {}
+      R._tak4_surface_rects[#R._tak4_surface_rects + 1] = {
+        x1 = c.x1, y1 = c.y1, x2 = c.x2, y2 = c.y2,
+        def = c.def, dir = c.dir, kind = "floor_content",
+        z1 = R.floor_h, z2 = (R.floor_h or 0) + (c.metrics and c.metrics.z2 or 0),
+      }
+      if type(TAK4_STORY_GAMEPLAY) == "table" and
+         type(TAK4_STORY_GAMEPLAY.note_placed) == "function" and
+         R.tak4_budget then
+        TAK4_STORY_GAMEPLAY.note_placed(R, "dressing", 1,
+          (c.x1 + c.x2) / 2, (c.y1 + c.y2) / 2, R.floor_h)
+      elseif R.is_story_room and R.tak4_budget and
+             type(R.tak4_budget_used) == "table" then
+        R.tak4_budget_used.dressing = (R.tak4_budget_used.dressing or 0) + 1
+        R.entities = (R.entities or 0) + 1
+      end
+    end
+  end
+  local ceil_mat = (ctx.materials and ctx.materials.ceil) or R.ceil_mat
+  local ceil_skin = { ceil = ceil_mat }
+  for _, l in ipairs(plan.lights or {}) do
+    if type(TAK4_LIGHT) == "table" and type(TAK4_LIGHT.emit_ceiling) == "function" then
+      local rec = TAK4_LIGHT.emit_ceiling(LEVEL, R, l.def, {
+        x = l.x, y = l.y,
+        floor_h = R.floor_h, ceil_h = R.ceil_h,
+        ceil_mat = ceil_mat, dir = l.dir or 2,
+        skin = ceil_skin, require_headroom = true,
+      })
+      if rec then
+        R._tak4_lights = R._tak4_lights or {}
+        R._tak4_lights[#R._tak4_lights + 1] = {
+          x = l.x, y = l.y, z = rec.z, def = rec.def,
+          T = rec.T, kind = "ceiling", story_room = R,
+        }
+        l.emitted = rec
+      end
+    end
+  end
+  if pushed then Ambient_pop() end
+  LEVEL._tak4_story_render_room = had_marker
+
+  local trim_len = 0
+  for _, b in ipairs(plan.trims or {}) do
+    trim_len = trim_len + math.max(0, math.min(b.x2 - b.x1, b.y2 - b.y1))
+  end
+  local summary = {
+    kind = chunk.kind,
+    trim_boxes = #(plan.trims or {}),
+    trim_length = trim_len,
+    content = #(plan.content or {}),
+    lights = #(plan.lights or {}),
+    emitted = true,
+  }
+  chunk._story_surface_summary = summary
+  local total = R._tak4_story_surface
+  if type(total) ~= "table" then
+    total = { chunks = 0, trim_boxes = 0, trim_length = 0,
+              content = 0, lights = 0, emitted = true }
+    R._tak4_story_surface = total
+  end
+  total.chunks = (total.chunks or 0) + 1
+  total.trim_boxes = (total.trim_boxes or 0) + summary.trim_boxes
+  total.trim_length = (total.trim_length or 0) + summary.trim_length
+  total.content = (total.content or 0) + summary.content
+  total.lights = (total.lights or 0) + summary.lights
+  total[chunk.kind == "story_ceil" and "ceil" or "floor"] = summary
+  return plan
+end
+
+-- ------------------------------------------------------------------------
 -- Story renderer entry points (called by Render_chunk / Render_all_chunks)
 -- ------------------------------------------------------------------------
 
@@ -1162,6 +2247,7 @@ function C.render_chunk(LEVEL, chunk, ctx)
   if type(chunk) ~= "table" then return end
   local R = chunk.story_room
   if not R then return end
+  if chunk._story_rendered then return chunk end
   ctx = ctx or C.for_room(LEVEL, R)
   if chunk.kind == "story_floor" then
     if chunk.slot == "plate_slab" then
@@ -1203,7 +2289,13 @@ function C.render_chunk(LEVEL, chunk, ctx)
       emit_story_box(LEVEL, chunk.roof)
     end
   end
+  -- Floor/ceiling trim, floor content prefabs and ceiling lighting share the
+  -- story context/geometry material path and run in an isolated stream.
+  if C.render_surface and (chunk.kind == "story_floor" or chunk.kind == "story_ceil") then
+    C.render_surface(LEVEL, ctx, chunk)
+  end
   if C.render_shell_hook then C.render_shell_hook(LEVEL, ctx, chunk) end
+  chunk._story_rendered = true
   return chunk
 end
 

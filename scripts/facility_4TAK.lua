@@ -365,17 +365,19 @@ function TAK4_FACILITY.light(LEVEL,room,fab,T)
   end
 end
 
-function TAK4_FACILITY.record(LEVEL, fab)
+function TAK4_FACILITY.record(LEVEL, fab, room)
+  room = room or (type(LEVEL) == "table" and LEVEL._tak4_story_render_room) or nil
+  local story = (type(room) == "table" and room.is_story_room) and true or nil
   if fab.kind == "light" or fab.kind == "fixture" then
     for _,B in ipairs(fab.brushes) do
       local x,y,X,Y = brushlib.bbox(B)
       local z1,z2 = brushlib.get_bottom_h(B),brushlib.get_top_h(B)
-      table.insert(LEVEL.tak4_fixtures,{x=x,y=y,X=X,Y=Y,z1=z1,z2=z2})
+      table.insert(LEVEL.tak4_fixtures,{x=x,y=y,X=X,Y=Y,z1=z1,z2=z2,story=story})
     end
     for _,E in ipairs(fab.entities) do
       if E.id == "light" then
         table.insert(LEVEL.tak4_fixtures,{x=E.x,y=E.y,X=E.x,Y=E.y,
-                                          z1=E.z,z2=E.z})
+                                          z1=E.z,z2=E.z,story=story})
       end
     end
   end
@@ -966,7 +968,7 @@ function TAK4_FACILITY.install(LEVEL, SEEDS)
               local h = A.ceil_h-A.floor_h
               local free = true
               for _,f in ipairs(LEVEL.tak4_fixtures) do
-                if S.x1+16 < f.X and S.x2-16 > f.x and S.y1+16 < f.Y and S.y2-16 > f.y then free=false end
+                if not f.story and S.x1+16 < f.X and S.x2-16 > f.x and S.y1+16 < f.Y and S.y2-16 > f.y then free=false end
               end
               local through = clear(LEVEL,A,S:raw_neighbor(2,1,SEEDS)) and
                               clear(LEVEL,A,S:raw_neighbor(8,1,SEEDS))

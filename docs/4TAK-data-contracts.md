@@ -73,8 +73,13 @@ arc module is loaded). All geometry and entities must be emitted before
 `navigation` (`NavTAK4_build`). Stage D1 prepared the story metadata/budget
 ceilings; stage D2 executes them in `encounters`/`pickups` (story rooms run
 after base rooms in isolated deterministic streams) and in the
-`Render_determine_spots` story pass. The legacy `upper-floor-gameplay` pass
-keeps only non-storey mezzanines; storey plates are skipped.
+`Render_determine_spots` story pass. Story floor/ceiling chunks also render
+surface content during `Render_all_chunks`: guard-free perimeter trim/sink
+inlays, floor content prefabs (budgeted as one dressing slot and reserved as
+`_tak4_surface_rects`) and flush ceiling fixtures/lights selected through the
+shared bounded `TAK4_LIGHT` helper, all in isolated `tak4-story-surface:*`
+streams. The legacy `upper-floor-gameplay` pass keeps only non-storey
+mezzanines; storey plates are skipped.
 
 ---
 
@@ -381,10 +386,19 @@ Optional/later fields:
   `TAK4_ROOMS.refresh_all` at the end of `TAK4_VERTICAL.index`. Base rooms do
   not receive exposure metadata.
 - `entities` counts placed story gameplay entities (items, monsters, dressing
-  prefabs and any encounter decor) through `TAK4_STORY_GAMEPLAY.note_placed`;
-  navigation reads `room.entities or 0`. Legacy
-  `Mezzanine_place_gameplay_all` only increments entities/occupants for
-  non-storey mezzanines now; storey plates are skipped.
+  prefabs, rendered floor content prefabs and any encounter decor) through
+  `TAK4_STORY_GAMEPLAY.note_placed`; navigation reads `room.entities or 0`.
+  Legacy `Mezzanine_place_gameplay_all` only increments entities/occupants
+  for non-storey mezzanines now; storey plates are skipped.
+- `_tak4_surface_rects` holds rendered floor-content prefab footprints
+  (`{x1,y1,x2,y2,def,dir,kind="floor_content",z1,z2}`); they are included in
+  `TAK4_STORY_GAMEPLAY.guard_rects` (`kind="surface"`) so dressing props and
+  story spots never overlap them. `_tak4_lights` records emitted ceiling
+  fixtures (`{x,y,z,def,T,kind="ceiling",story_room}`). `_tak4_story_surface`
+  aggregates emitted counts per room (`chunks`, `trim_boxes`, `trim_length`,
+  `content`, `lights`, plus cached `floor`/`ceil` chunk summaries) for the
+  `4TAK story surface:` log marker; each chunk also caches
+  `_story_surface_summary`.
 
 ### Story gameplay metadata and budgets (stage D1 metadata, stage D2 execution)
 
@@ -425,9 +439,13 @@ host base room:
   monsters=, secrets=, dressing=, decor=?}` (items counts all placed pickups;
   secrets counts extra explicit-secret-slot pickups; decor counts optional
   encounter prop entities); `story_spot_count = {items=, monsters=}`;
-  `_tak4_dress_rects` (internal list of placed dressing footprints/defs);
-  `openness` and `lev_along` copied from the host when present (defaults
-  `0.5`/`0`). `TAK4_ROOMS.prepare_story_room` never resets existing counters.
+  `_tak4_dress_rects` (internal list of placed gameplay dressing footprints/
+  defs, including actual physical bbox `x1..y2`, `def`, `dir`, `size`,
+  `kit_size` and anchor); `_tak4_surface_rects` (rendered floor content
+  footprints); `_tak4_lights` (emitted story ceiling fixtures);
+  `_tak4_story_surface` (per-chunk surface counts); `openness` and `lev_along`
+  copied from the host when present (defaults `0.5`/`0`).
+  `TAK4_ROOMS.prepare_story_room` never resets existing counters.
 
 #### Stage D2 story-local spots, placement and dressing
 
@@ -467,12 +485,38 @@ host base room:
   and `Monster` central-distance/angle helpers use story cells/entry coords
   rather than `SEEDS`/host bounds.
 - Prefab dressing (`place_dressing`) uses shared `Fab_pick` with
-  `kind="decor"`, `where="point"`, `size<=32` (small non-blocking wall/free
-  corner props), `Fabricate` and `TAK4_STORY_CONTEXT.prefab_skin` / story
-  materials, at most one prop per story cell, clear of guards/dressing and
-  trace-checked when `gui.trace_ray` exists. Target is
-  `tak4_budget.dressing`; no story floor/ceiling content prefabs, sinks,
-  lights or larger prop kits are added in D2 (documented remaining gap).
+  `kind="decor"`, `where="point"` through `TAK4_STORY_CONTEXT.pick_decor_prefab`
+  (size classes 128 / 64 / 32, bounded retries for larger kits, actual
+  physical fab bbox from `Fab_load_map` with logical-size fallback in tests),
+  shared `Fabricate` and story material skins. Placement uses
+  `TAK4_STORY_CONTEXT.find_prefab_spot`: real footprint `x1..y2`, safe height
+  (`z1>=-0.5`, `z2<=clear-4`, 144+ clear), 28-unit wall inset, 8-unit prop
+  pad, door/arch/stair-cut/return-stair/bridge-mouth/solid/motion/reserved-
+  span guards from `room_guards`, cell-center keep-outs (check_storeys
+  headroom probes), existing `_tak4_surface_rects` and `_tak4_dress_rects`,
+  optional `gui.trace_ray` footprint clear check, and a 26% room-interior
+  area cap. Larger kits are attempted first and smaller kits fill remaining
+  budget when space is limited; rooms with no safe footprint place nothing.
+  Target is `tak4_budget.dressing`; rendered floor-content prefabs consume
+  one dressing slot so total dressing stays within budget. The whole pass
+  remains inside the isolated `tak4-story-spots:*` stream.
+- Story surface content (`Render_chunk` -> `TAK4_STORY_CONTEXT.render_chunk`
+  -> `render_surface`) is planned/emitted once per chunk in an isolated
+  `tak4-story-surface:<level>:<retry>:<room>:<story>:<floor>:<kind>` stream:
+  guard/window/door/stair-cut-free perimeter trim/sink inlays (story theme
+  trim material, 1-unit floor/ceiling bands), one floor content prefab when
+  budget/space allows (max size 64; reserved in `_tak4_surface_rects`), and
+  flush ceiling fixtures/light points selected via the bounded shared
+  `TAK4_LIGHT.select` (`kind="light"`, theme `light_group`/override, bounded
+  `ceil_light_prob` by cell/unit/role budget) and emitted via
+  `TAK4_LIGHT.emit_ceiling` (4TAK light -> `TAK4_Ceiling_Twin`, fixture top
+  <= clear-128 so it hangs below the ceiling, 128-unit minimum headroom,
+  ceiling material skin, dynamic-light entity/list, `Fabricate`). Ceiling
+  fixtures use cell centers cleared of all mouth/solid/reserved guards;
+  trim uses story_edges wall runs and cuts actual window intervals, openings,
+  doors, stair cuts and guard projections. Base rooms keep their existing
+  layout/render light path (layout select_lamp and render build_ceiling_thang
+  call the same `TAK4_LIGHT` helper in the original RNG order).
 - Normal encounter pass (`TAK4_STORY_GAMEPLAY.run_encounters`) runs after
   base rooms in `Monster_make_battles` under
   `tak4-story-encounters:<level>:<retry>` with `Player_give_room_stuff`,
@@ -497,11 +541,15 @@ host base room:
   (`MEZ.kind=="storey"` or `MEZ.entry`) so story rooms are placed exactly
   once by the normal pipeline; non-storey legacy mezzanines keep their old
   one-reward/small-encounter behavior and `occupants`.
-- Logs/reports: `4TAK story spots: rooms=... item_spots=... mon_spots=...
-  big_spots=... entry_spots=... important_spots=...`,
-  `4TAK story gameplay: rooms=... items=placed/budget monsters=...
-  secrets=... dressing=... entities=...`, and `Balance: story ... placed_*=`
-  plus `LEVEL.tak4_supply.story_placed_*`/`LEVEL.tak4_story_gameplay`.
+- Logs/reports: `4TAK story surface: rooms=... trim_boxes=... content=...
+  lights=...` (emitted floor/ceiling trim, floor prefabs and ceiling
+  fixtures), `4TAK story kits: props=... sizes=128:...,64:...,32:...,other:...`
+  (gameplay prop-kit size-class counts), `4TAK story spots: rooms=...
+  item_spots=... mon_spots=... big_spots=... entry_spots=...
+  important_spots=...`, `4TAK story gameplay: rooms=... items=placed/budget
+  monsters=... secrets=... dressing=... entities=...`, and `Balance: story
+  ... placed_*=` plus `LEVEL.tak4_supply.story_placed_*`/
+  `LEVEL.tak4_story_gameplay`.
   `R.entities` counts actual placed item/monster/dressing/decor entities per
   story room and is printed in `NAV: <STOREY_ROOM> ... entities=N`.
 
@@ -533,7 +581,10 @@ the same upper rooms.
   materials). The primary entry room's floor chunk carries `slot="plate_slab"`
   (with the slab slot and shell walls); the annex ceiling chunk carries
   `slot="roof_cap"` when a self-owned annex roof exists. `liquid` stays empty
-  in stages B1/B2.
+  in stages B1/B2. Each chunk may cache `_story_surface_plan` (see
+  `STORY_SURFACE_PLAN` in `types_4TAK.lua`) and flags `_story_surface_emitted`
+  / `_story_rendered`; rendered floor content is also listed on the room's
+  `_tak4_surface_rects` for guard/spot reservations.
 - `TAK4_STOREYS.build` no longer emits walls/slabs/roof caps directly: it
   computes structural wall runs (with openings/jambs/headers/stair cuts;
   full-height runs decorable, lintels plain), slab/roof slots, stair-cut
@@ -759,25 +810,30 @@ runs in `rooms-and-architecture` substep 3 and initializes
 `LEVEL.tak4_fixtures = {}`, `LEVEL.tak4_motion = {}`,
 `LEVEL.tak4_lamps = {sconce=0, ceiling=0, post=0}`, plus room plans
 (`R.tak4_plan`, `R.tak4_flow`, `R.tak4_returns`) with profiles/focus/budgets.
-`TAK4_FACILITY.record(LEVEL, fab)` is called from `prefab.lua`'s fabrication
-path whenever `GAME.format == "4TAK"` and `LEVEL.tak4_motion` exists.
+`TAK4_FACILITY.record(LEVEL, fab, room)` is called from `prefab.lua`'s
+fabrication path whenever `GAME.format == "4TAK"` and `LEVEL.tak4_motion`
+exists. `room` is optional for compatibility; story rendering marks the
+active story room on `LEVEL._tak4_story_render_room` while emitting surface
+content/lighting so its fixtures carry `story = true` without changing the
+base prefab call signature.
 
 ### Fixture records (`LEVEL.tak4_fixtures`)
 
 Appended by `TAK4_FACILITY.record` for fabricated prefabs whose
 `fab.kind == "light"` or `"fixture"`:
 
-- for each brush in `fab.brushes`: `{x, y, X, Y, z1, z2}` where XY is
+- for each brush in `fab.brushes`: `{x, y, X, Y, z1, z2, story=?}` where XY is
   `brushlib.bbox(B)` and `z1`/`z2` are `brushlib.get_bottom_h(B)` /
   `get_top_h(B)` (numeric when the brush declares bounds; bounds fields are
   read from the brush's bottom/top faces);
 - for each entity `E.id == "light"`: point record
-  `{x=E.x, y=E.y, X=E.x, Y=E.y, z1=E.z, z2=E.z}`.
+  `{x=E.x, y=E.y, X=E.x, Y=E.y, z1=E.z, z2=E.z, story=?}`.
 
-No owner/kind/room fields are stored. Consumers currently use the XY extent
-(e.g. fan placement clearance in `TAK4_FACILITY.install`); `z1..z2` are
-recorded so later upper-storey overlap checks can use 3D intervals as well as
-XY.
+No owner/kind/room fields are stored; `story = true` marks fixtures emitted
+from story rooms. Consumers use the XY extent for base fan placement
+clearance in `TAK4_FACILITY.install` and ignore `story` fixtures so story
+lighting never perturbs base facility placement; `z1..z2` are recorded for
+future 3D overlap checks.
 
 ### Mover records (`LEVEL.tak4_motion`)
 
@@ -928,11 +984,16 @@ base and story rooms without reading global `SEEDS`:
 | `TAK4_STORY_CONTEXT.plan_shell(LEVEL, ctx, shell)` | Deterministic B2 shell plan cached on `shell._story_plan`: exposed boundary window candidates (respecting theme window group, wall boundary match, width/fit margins, openings, stair cuts, bridge mouths and door links), wall-run cuts/top lintels, and 192-wide door arch specs. Selection goes through shared `Fab_pick`; no global `SEEDS`/`SEED_W`/`SEED_H`. |
 | `TAK4_STORY_CONTEXT.render_openings(LEVEL, ctx, shell, plan)` | Emit planned story windows and non-blocking arch frames through shared `Fabricate` with story material skins (`wall`/`outer`/`floor`/`ceil`/`trim`); idempotent via plan `emitted` flag. |
 | `TAK4_STORY_CONTEXT.window_transform(win)` / `.frame_transform(fr)` | Build `Trans.box_transform` placements aligned to the story wall centerline (window depth 32 around the wall, 256-wide arch keeping the 192 passage clear). |
-| `TAK4_STORY_CONTEXT.render_chunk(LEVEL, chunk, ctx)` | Called by `Render_chunk` for story chunks; emits shared slab/roof, calls shared `build_walls` with the story area view and window-cut wall runs, then emits story windows/arches. Uses an isolated deterministic RNG stream so story prefab picks do not perturb base-room RNG. |
+| `TAK4_STORY_CONTEXT.render_chunk(LEVEL, chunk, ctx)` | Called by `Render_chunk` for story chunks once (`_story_rendered`); emits shared slab/roof, calls shared `build_walls` with the story area view and window-cut wall runs, emits story windows/arches, then calls `render_surface`. Uses isolated deterministic RNG streams so story prefab picks do not perturb base-room RNG. |
+| `TAK4_STORY_CONTEXT.room_guards(LEVEL, R)` | Shared story clearance guards (shell/edge openings, 192-wide door/arch thresholds, stair cuts/return flights, bridge mouths, solid entities, moving reservations, non-room z-spans). Used by surface placement and `TAK4_STORY_GAMEPLAY.guard_rects`. |
+| `TAK4_STORY_CONTEXT.center_guards(R, radius)` / `free_rects(LEVEL, R, guards, opts)` | Cell-center probe keep-outs and guard-split story interior rectangles (rectangular room union or per-cell fallback, 28-unit wall inset, optional pad). |
+| `TAK4_STORY_CONTEXT.prefab_metrics(LEVEL, def)` / `find_prefab_spot(...)` / `pick_decor_prefab(...)` / `trace_rect_clear(...)` | Shared actual-bbox footprint/height lookup (`Fab_load_map`, logical fallback), height/guard/center-safe placement search, size-class `Fab_pick` decor wrapper and trace validation. |
+| `TAK4_STORY_CONTEXT.plan_surface(LEVEL, ctx, chunk)` / `render_surface(...)` | Deterministic `tak4-story-surface:*` plan/emit of perimeter floor/ceiling trim bands, floor content prefab (reserved `_tak4_surface_rects`, one dressing slot) and flush ceiling fixtures (`_tak4_lights`). Idempotent per chunk; uses only explicit story context. |
+| `TAK4_LIGHT` (bounded shared helper in `prefab_4TAK.lua`) | `reqs`/`select`/`resolve`/`fixture_local_top`/`emit_ceiling` shared by base layout `select_lamp*`, base render `build_ceiling_thang` and story ceiling chunks; preserves base RNG order, 4TAK light->`TAK4_Ceiling_Twin` substitution, flush top anchoring, dynamic lights and skinning. |
 | `TAK4_STORY_CONTEXT.render_rooms(LEVEL)` | Upper/negative story rooms carrying story chunks for the render pass. |
 | `TAK4_STORY_CONTEXT.refresh_exposure(LEVEL, R, ctx_or_grid)` | Refresh story exposure/cell counts with explicit context/grid semantics. |
 | `TAK4_STORY_CONTEXT.window_eligible(ctx_or_R, dir)` / `TAK4_ROOMS.window_eligible(LEVEL, R, dir, ctx_or_grid)` | Window eligibility from exposure: `open`/`sky`/`yard` are eligible (`(true, kind)`), sealed/nil is `(false, nil)`; `dir=nil` asks whether any edge is exposed. |
-| `TAK4_STORY_CONTEXT.prefab_skin(rctx, material, prefix)` | Shared story material skin (`wall`/`outer`/`floor`/`ceil`/`trim`/`panel`) used by B2 shell windows/frames and D2 story prefab dressing. |
+| `TAK4_STORY_CONTEXT.prefab_skin(rctx, material, prefix)` | Shared story material skin (`wall`/`outer`/`floor`/`ceil`/`trim`/`panel`) used by B2 shell windows/frames, surface floor content and D2 story prop kits. |
 
 Shared render helpers (`Render_edge`, `Render_chunk`, `Render_junction`,
 `Render_floor`, `Render_ceiling`, `Render_void_area`, `Render_all_chunks`,
@@ -948,14 +1009,17 @@ interior dividers, stair cuts and bridge mouths stay opaque/solid and are never
 window candidates. Base rooms keep their existing window/prefab logic and
 RNG stream.
 
-Stage B2 is architectural-only; stage D1 added story metadata/budgets/normal
-links and stage D2 adds the `TAK4_STORY_GAMEPLAY` execution pass described
-above (story-local spots, prefab dressing, normal encounter/pickup budgets,
-explicit secrets, legacy storey shortcut removal). D2 still does not add
-story floor/ceiling content prefabs or trim sinks, larger prop kits,
-door-leaf/func_door story entities, automatic hidden-secret access, diagonal
-story-cell windows/prefabs, or below-ground stories (stage C remains
-deferred). Where exposure semantics remain conservative
+Stage B2 added architectural shell parity; stage D1 added story metadata/
+budgets/normal links and stage D2 adds the `TAK4_STORY_GAMEPLAY` execution
+pass described above (story-local spots, prefab dressing, normal
+encounter/pickup budgets, explicit secrets, legacy storey shortcut removal).
+The remaining B/D surface gap is now landed too: story floor/ceiling chunks
+render perimeter trim/sink bands, an optional floor content prefab and flush
+ceiling fixtures/lights through shared context/`TAK4_LIGHT` helpers, and
+story prop dressing uses mixed-size prefab kits where footprint/height allow;
+footprints are reserved for spots. Still deferred: door-leaf/`func_door`
+story entities, automatic hidden-secret access, diagonal story-cell
+windows/prefabs, and below-ground stories (stage C remains deferred). Where exposure semantics remain conservative
 (occupied-neighbour sealing, sealed missing data), follow up with targeted
 tests before enabling new gameplay.
 

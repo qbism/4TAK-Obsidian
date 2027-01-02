@@ -42,6 +42,7 @@ doc before editing.
 | `scripts/quest.lua`, `monster.lua`, `item.lua`, `arc_4TAK.lua`, `ambience_4TAK.lua` | Quests/reachability/layout metrics, encounter and pickup placement, encounter arc/interest, ambience. |
 | `scripts/level.lua` | Level lifecycle, `Level_build_it` stage order, retries, balance report. |
 | `scripts/geometry_4TAK.lua`, `prefab_4TAK.lua`, `prefab.lua` | Brush/geometry helpers and prefab definitions/selection. |
+| `scripts/story_context_4TAK.lua` | Stage B1 story-local renderer/prefab context (`TAK4_STORY_CONTEXT`, `TAK4_ROOMS.render_context`), story chunk/edge population and shared story shell rendering. |
 | `games/4TAK/` | Game data: themes/materials, monsters/weapons/pickups, params, levels, prefabs/fabs, showcase. |
 | `source/` | C++ generator/export code (including `4TAK_map.cc`, checker headers). |
 | `tools/4TAKbrush/` | Node map checkers, Lua unit tests, map inspection helpers; durable fixtures live in `tools/4TAKbrush/fixtures/`. |
@@ -72,7 +73,8 @@ streams. Main order in `scripts/level.lua` and `scripts/room.lua`:
       `TAK4_VERTICAL.index`;
    7. decoration pass 2, scenic vistas, room borders, plain walls, cage rails,
       corners and `level_layout_finished` hook;
-   8. render properties/chunks/sky regions/areas;
+   8. render properties/chunks/sky regions/areas (including story chunks
+     through `Render_chunk` + story context);
    9. `TAK4_FACILITY.install`, `Seed_validate_z_spans`, triggers and
       `Render_determine_spots` (populates placement spots).
 5. **encounters** - `Monster_make_battles` (room battles, monster spots).
@@ -116,8 +118,9 @@ before `TAK4_VERTICAL.index` use span lookup/fallback in `vertical_4TAK.lua`.
   upper; negatives allowed for future basement stories, not generated yet),
   separate `ground_datum` (tower/surface Z, never inferred from
   `story_index`), `floor_h`/`ceil_h`, explicit `slab_owner`/`roof_owner`,
-  story-local `story_chunks`/`story_edges` containers (empty until stage B; no
-  global SEEDS reads), and upper `cells`.
+  story-local `story_chunks`/`story_edges` containers populated during storey
+  construction from cells/walls/openings/doors (base rooms stay empty; no
+  global SEEDS reads), refreshed `exposure`, and upper `cells`.
 - **STOREY_ROOM_N** - upper/gallery room record in canonical
   `LEVEL.story_rooms`, mirrored as the same refs in deprecated
   `LEVEL.storeys.rooms`; keeps stable `STOREY_ROOM_N` name/id
@@ -130,12 +133,20 @@ before `TAK4_VERTICAL.index` use span lookup/fallback in `vertical_4TAK.lua`.
   `links` (stair, door, bridge, crossing) and `towers`. `LEVEL.mezzanines` is
   the legacy single-room platform list. `LEVEL.tak4_crossings` holds raised
   room crossings.
+- **TAK4_STORY_CONTEXT** (in `story_context_4TAK.lua`, also
+  `TAK4_ROOMS.render_context`) - explicit story/base renderer-prefab context:
+  grid lookup, cells, signed story index/ground datum, materials, area view,
+  chunks/edges and exposure; `TAK4_STOREYS.build` publishes structural slots
+  and `Render_chunk` consumes story chunks through shared
+  `TAK4_GEOMETRY.slab`/`build_walls`. Stage B1 is structural/plain; stage B2
+  adds richer prefab/window/skinning parity.
 - **TAK4_FACILITY** - room profiles/fixtures/movers/routes; recorded fixtures
   and movers include `z1..z2` bounds plus XY extents.
 - **TAK4_ROOMS** (in `vertical_4TAK.lua`) - canonical story collection sync
   (`sync_story_collection`, `story_collection`), upper-story view
-  (`upper_story_rooms`), room iteration, ownership/story-field helpers and
-  exposure facade for migrating story rooms to parity.
+  (`upper_story_rooms`), room iteration, ownership/story-field helpers,
+  exposure refresh and window-eligibility facade for migrating story rooms to
+  parity.
 
 Ownership rules:
 
@@ -187,6 +198,7 @@ checker flags.
 lua tools/4TAKbrush/test_vertical.lua
 lua tools/4TAKbrush/test_bridges.lua
 lua tools/4TAKbrush/test_city.lua
+lua tools/4TAKbrush/test_story_context.lua
 
 # Multi-seed sweep / compile in the template scratch runner
 .\tools\seed_sweep.ps1 -Seeds Deanship -Compile

@@ -227,7 +227,14 @@ room clusters, not as isolated-room fallbacks.
 - Preserve the existing geometry and horizontal topology.
 - Landed story-room data foundation (stage A): canonical `LEVEL.story_rooms`
   with signed `story_index`, separate ground datum, explicit slab/roof
-  ownership and empty story-local chunk/edge containers; geometry unchanged.
+  ownership and story-local chunk/edge containers; geometry unchanged.
+- Landed story-local renderer/prefab context (stage B1): explicit seed-grid
+  lookup and story context (`TAK4_STORY_CONTEXT`/`TAK4_ROOMS.render_context`)
+  for render/prefab helpers, populated `story_chunks`/`story_edges`, shared
+  `Render_chunk`/geometry/material path for upper floors/ceilings/walls, and
+  per-story exposure refreshed at index with a window-eligibility helper.
+  `TAK4_STOREYS.build` now owns structural slots/opening cuts only; B2 adds
+  richer prefab/window/skinning parity on that context.
 
 ### 2. Variable-pitch upper plates - landed
 

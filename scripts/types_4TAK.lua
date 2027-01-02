@@ -80,13 +80,107 @@
 -- LEVEL.story_rooms collection. Base rooms are the same objects as
 -- LEVEL.rooms; upper rooms are not in LEVEL.rooms.
 ---@class STORY_CHUNKS
----@field floor table[] Story-local floor chunks (empty until stage B).
----@field ceil table[] Story-local ceiling chunks (empty until stage B).
----@field liquid table[] Story-local liquid chunks (empty until stage B).
+---@field floor STORY_CHUNK[] Story-local floor chunks (populated in stage B1; base rooms stay empty).
+---@field ceil STORY_CHUNK[] Story-local ceiling chunks (populated in stage B1; base rooms stay empty).
+---@field liquid STORY_CHUNK[] Story-local liquid chunks (empty in stage B1).
+
+---@class STORY_CHUNK
+---@field id integer Local deterministic chunk id ((room id)*10+seq).
+---@field name string Debug name STORY_CHUNK_<room>_<seq>.
+---@field kind string "story_floor"|"story_ceil".
+---@field content string "STORY_SHELL".
+---@field story_room ROOM|STOREY_ROOM Owning story room.
+---@field is_story_chunk boolean True for chunks routed through story Render_chunk path.
+---@field area? AREA Host base area.
+---@field host_area? AREA Host base area.
+---@field cells STOREY_CELL[] Story cells covered.
+---@field cell_count integer
+---@field sx1 integer
+---@field sy1 integer
+---@field sx2 integer
+---@field sy2 integer
+---@field sw integer
+---@field sh integer
+---@field x1 number
+---@field y1 number
+---@field x2 number
+---@field y2 number
+---@field floor_h number
+---@field ceil_h number
+---@field floor_mat? string
+---@field ceil_mat? string
+---@field slot? string "plate_slab"|"roof_cap" structural slot emitted by shared story renderer.
+---@field slab? STORY_SLOT
+---@field roof? STORY_SLOT
+---@field shell? STORY_SHELL
+
+---@class STORY_SLOT
+---@field x1 number
+---@field y1 number
+---@field x2 number
+---@field y2 number
+---@field z1 number
+---@field z2 number
+---@field wall string
+---@field floor string
+---@field ceil string
+
+---@class STORY_SHELL
+---@field walls STORY_WALL_RUN[] Structural wall runs (jambs/headers/stair cuts/divider).
+---@field slab? STORY_SLOT
+---@field materials table Materials {wall,floor,ceil}.
+---@field openings? table[] Doorway/bridge mouth openings.
+---@field doors? STOREY_LINK[] Door links.
+
+---@class STORY_WALL_RUN
+---@field dir integer
+---@field outside number
+---@field u1 number
+---@field u2 number
+---@field z1 number
+---@field z2 number
+---@field plain? boolean
+---@field material? string
+---@field key? string
+---@field room? ROOM|STOREY_ROOM Assigned enclosing story room.
 
 ---@class STORY_EDGES
----@field floor table<integer,table<number,table>> Story-local floor edges keyed by direction then line.
----@field ceil table<integer,table<number,table>> Story-local ceiling edges keyed by direction then line.
+---@field floor table<integer,table<number,STORY_EDGE_BUCKET>> Story-local floor edges keyed by direction then line.
+---@field ceil table<integer,table<number,STORY_EDGE_BUCKET>> Story-local ceiling edges keyed by direction then line.
+
+---@class STORY_EDGE_BUCKET
+---@field dir integer
+---@field line number
+---@field kind string "wall"|"boundary"|"ceil"|"door"|"opening"
+---@field room ROOM|STOREY_ROOM
+---@field floor_h number
+---@field ceil_h number
+---@field cells STOREY_CELL[]
+---@field runs table[]
+---@field openings table[]
+---@field doors table[]
+
+---@class STORY_CONTEXT
+---@field IS_STORY_CONTEXT boolean
+---@field LEVEL table
+---@field room? ROOM|STOREY_ROOM
+---@field host_area? AREA
+---@field host_room? ROOM
+---@field is_base boolean
+---@field is_story boolean
+---@field story_index integer Signed story index (0 surface; negatives allowed).
+---@field ground_datum? number Independent of story_index.
+---@field floor_h? number
+---@field ceil_h? number
+---@field cells STOREY_CELL[]
+---@field grid? SEED[][] Explicit seed grid (default LEVEL.tak4_seeds; never global SEEDS).
+---@field grid_w integer
+---@field grid_h integer
+---@field materials table {wall,floor,ceil}
+---@field chunks STORY_CHUNKS
+---@field edges STORY_EDGES
+---@field exposure? TAK4_EXPOSURE
+---@field _area_view? AREA Story area view used by shared geometry/material helpers.
 
 ---@class ROOM
 ---@field id integer
@@ -97,8 +191,12 @@
 ---@field ground_datum? number Ground/surface datum Z of the room's stack, never derived from story_index.
 ---@field slab_owner? ROOM|STOREY_ROOM|STOREY_LINK Owner of the floor slab under this story.
 ---@field roof_owner? ROOM|STOREY_ROOM|STOREY_LINK Owner of the ceiling/roof over this story.
----@field story_chunks? STORY_CHUNKS Story-local chunk context containers.
----@field story_edges? STORY_EDGES Story-local edge context containers.
+---@field story_chunks? STORY_CHUNKS Story-local chunk context containers (populated on story records, empty on base).
+---@field story_edges? STORY_EDGES Story-local edge context containers (populated on story records, empty on base).
+---@field story_materials? table {wall,floor,ceil} materials captured by the storey builder.
+---@field story_shell? STORY_SHELL Entry-room structural shell emitted once by shared story renderer.
+---@field story_roof_slot? STORY_SLOT Annex roof/cap structural slot.
+---@field host_area? AREA Host base area (story rooms).
 ---@field is_dead? boolean
 ---@field is_hallway? boolean
 ---@field is_outdoor? boolean
@@ -185,8 +283,12 @@
 ---@field ceil_h number
 ---@field slab_owner ROOM|STOREY_ROOM|STOREY_LINK Owner of this story's floor slab (self for storey rooms).
 ---@field roof_owner ROOM|STOREY_ROOM|STOREY_LINK Owner of the ceiling/roof over this story (next slab, annex roof or host).
----@field story_chunks STORY_CHUNKS Story-local chunk context containers (empty until stage B).
----@field story_edges STORY_EDGES Story-local edge context containers keyed by direction/line (empty until stage B).
+---@field story_chunks STORY_CHUNKS Story-local chunk context containers (populated in stage B1).
+---@field story_edges STORY_EDGES Story-local edge context containers keyed by direction/line (populated in stage B1).
+---@field story_materials? table {wall,floor,ceil} materials captured from the host/theme.
+---@field story_shell? STORY_SHELL Structural shell record (entry story room only).
+---@field story_roof_slot? STORY_SLOT Annex roof/cap structural slot (annex room only).
+---@field host_area? AREA Host base area.
 ---@field host? ROOM
 ---@field tower? STOREY_TOWER
 ---@field is_story_room boolean
@@ -204,7 +306,7 @@
 ---@field floor_chunks table[] ROOM_CLASS placeholder (story renderer uses story_chunks).
 ---@field ceil_chunks table[] ROOM_CLASS placeholder (story renderer uses story_chunks).
 ---@field liquid_chunks table[]
----@field exposure? TAK4_EXPOSURE
+---@field exposure? TAK4_EXPOSURE Refreshed in build and at end of TAK4_VERTICAL.index.
 ---@field cell_count? integer
 ---@field has_open_edges? boolean
 ---@field has_yard_edges? boolean

@@ -336,7 +336,7 @@ try {
     if ($Smoke) {
         $stage = "lua-tests"
         $luaExe = Resolve-LuaInterpreter -Override $Lua -Root $repoRoot
-        $tests = @("test_vertical.lua", "test_bridges.lua", "test_city.lua")
+        $tests = @("test_vertical.lua", "test_bridges.lua", "test_city.lua", "test_story_context.lua")
         $luaLog = [System.Text.StringBuilder]::new()
         $testResults = @()
         Push-Location $repoRoot

@@ -36,6 +36,7 @@ gui.import("autodetail")
 -- Seed grid, vertical ownership index and horizontal layout
 gui.import("seed")
 gui.import("vertical_4TAK")
+gui.import("story_context_4TAK")
 --gui.import("shapes")
 gui.import("grower")
 gui.import("area")

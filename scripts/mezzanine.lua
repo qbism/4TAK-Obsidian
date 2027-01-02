@@ -734,6 +734,10 @@ function Mezzanine_build(LEVEL, SEEDS, R, info)
   local ceil_mat  = A.ceil_mat  or wall_mat
   local step_mat  = THEME.steps_mat or wall_mat
   local rail_mat  = wall_mat
+  -- Storey plates route their floor/ceiling slab through the story-local
+  -- shared renderer (Render_chunk -> story context), keeping these resolved
+  -- materials on the plate so geometry/material choices stay identical.
+  info.shell_materials = { wall = wall_mat, floor = floor_mat, ceil = ceil_mat }
 
   if R.theme.fences and not table.empty(R.theme.fences) then
     rail_mat = rand.key_by_probs(R.theme.fences)
@@ -766,13 +770,15 @@ function Mezzanine_build(LEVEL, SEEDS, R, info)
                  wall_mat, floor_mat, ceil_mat)
   end
 
-  if not ox1 then
-    slab(x1, y1, x2, y2)
-  else
-    slab(x1, y1, x2, oy1)   -- south strip
-    slab(x1, oy2, x2, y2)   -- north strip
-    slab(x1, oy1, ox1, oy2) -- west strip
-    slab(ox2, oy1, x2, oy2) -- east strip
+  if info.kind ~= "storey" then
+    if not ox1 then
+      slab(x1, y1, x2, y2)
+    else
+      slab(x1, y1, x2, oy1)   -- south strip
+      slab(x1, oy2, x2, y2)   -- north strip
+      slab(x1, oy1, ox1, oy2) -- west strip
+      slab(ox2, oy1, x2, oy2) -- east strip
+    end
   end
 
   -- Taller, broad upper plates can otherwise read as a floating slab above

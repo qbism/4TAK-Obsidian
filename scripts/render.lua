@@ -28,6 +28,55 @@ local function emit_surface(LEVEL, brush)
   end
 end
 
+-- Story/local renderer seed lookup helpers. `grid_or_ctx` is either the
+-- explicit 2D SEEDS grid (base compatibility path) or a story context from
+-- TAK4_STORY_CONTEXT. No helper reads a global SEEDS table.
+local function render_is_ctx(v)
+  return type(v) == "table" and v.IS_STORY_CONTEXT == true
+end
+
+local function render_ctx(LEVEL, v)
+  if render_is_ctx(v) then return v end
+  if TAK4_STORY_CONTEXT and TAK4_STORY_CONTEXT.base then
+    return TAK4_STORY_CONTEXT.base(LEVEL, nil, v)
+  end
+  return nil
+end
+
+local function render_grid(v)
+  if render_is_ctx(v) then return v.grid end
+  return v
+end
+
+local function render_seed(v, sx, sy)
+  if render_is_ctx(v) then return v:seed_at(sx, sy) end
+  if type(v) ~= "table" then return nil end
+  local col = v[sx]
+  return type(col) == "table" and col[sy] or nil
+end
+
+local function render_seed_valid(v, sx, sy)
+  if render_is_ctx(v) then return v:seed_valid(sx, sy) end
+  if type(v) ~= "table" then return false end
+  return sx >= 1 and sy >= 1 and sx <= (#v) and
+    type(v[sx]) == "table" and sy <= (#v[sx])
+end
+
+local function render_seed_from_coord(v, x, y)
+  if render_is_ctx(v) then return v:seed_from_coord(x, y) end
+  return Seed_from_coord(x, y, v)
+end
+
+local function render_neighbor(S, dir, nodir, v)
+  if render_is_ctx(v) then return v:neighbor(S, dir, nodir) end
+  return S:neighbor(dir, nodir, v)
+end
+
+local function render_grid_dims(v)
+  if render_is_ctx(v) then return v.grid_w, v.grid_h end
+  return SEED_W, SEED_H
+end
+
 function Render_add_exit_sign(E, z, SEEDS, LEVEL)
 
   if not PARAM.bool_exit_signs then return end
@@ -44,7 +93,7 @@ function Render_add_exit_sign(E, z, SEEDS, LEVEL)
 
   assert(z)
 
-  local x1,y1, x2,y2 = Edge_line_coords(E, SEEDS)
+  local x1,y1, x2,y2 = Edge_line_coords(E, render_grid(SEEDS))
 
   local len = geom.dist(x1,y1, x2,y2)
 
@@ -308,19 +357,19 @@ function Render_edge(LEVEL, E, SEEDS, walls)
 
       -- use only flat walls if in a corner
       tx, ty = geom.nudge(S1.mid_x, S1.mid_y, 10-dir, SEED_SIZE)
-      S2 = Seed_from_coord(tx, ty, SEEDS)
+      S2 = render_seed_from_coord(SEEDS, tx, ty)
       if check_area_state(S1, S2) then
         reqs.deep = 16
       end
 
       -- use only flat walls if in a corner
       tx, ty = geom.nudge(S1.mid_x, S1.mid_y, geom.LEFT[dir], SEED_SIZE)
-      S2 = Seed_from_coord(tx, ty, SEEDS)
+      S2 = render_seed_from_coord(SEEDS, tx, ty)
       if check_area_state(S1, S2) then
         reqs.deep = 16
       end
       tx, ty = geom.nudge(S1.mid_x, S1.mid_y, geom.RIGHT[dir], SEED_SIZE)
-      S2 = Seed_from_coord(tx, ty, SEEDS)
+      S2 = render_seed_from_coord(SEEDS, tx, ty)
       if check_area_state(S1, S2) then
         reqs.deep = 16
       end
@@ -370,9 +419,9 @@ function Render_edge(LEVEL, E, SEEDS, walls)
       -- check for wall pieces that require solid depth behind
       -- i.e. fake doors and windows
       tx, ty = geom.nudge(S1.mid_x, S1.mid_y, dir, SEED_SIZE)
-      S2 = Seed_from_coord(tx, ty, SEEDS)
+      S2 = render_seed_from_coord(SEEDS, tx, ty)
       tx, ty = geom.nudge(S1.mid_x, S1.mid_y, dir, SEED_SIZE * 2)
-      S3 = Seed_from_coord(tx, ty, SEEDS)
+      S3 = render_seed_from_coord(SEEDS, tx, ty)
 
 --gui.printf(dir.." DIRECTION\n")
 --gui.printf(S1.mid_x .. ", " .. S1.mid_y .. " -> " .. S2.mid_x .. ", " .. S2.mid_y .. "\n")
@@ -531,7 +580,7 @@ function Render_edge(LEVEL, E, SEEDS, walls)
       blocked = 1,
     }
 
-    local x1,y1, x2,y2 = Edge_line_coords(edge, SEEDS)
+    local x1,y1, x2,y2 = Edge_line_coords(edge, render_grid(SEEDS))
 
     local z
     local z1 = (E.area.ceil_h or -EXTREME_H)
@@ -660,7 +709,7 @@ function Render_edge(LEVEL, E, SEEDS, walls)
       tridee_midtex = E.rail_3dmidtex
     }
 
-    local x1,y1, x2,y2 = Edge_line_coords(E, SEEDS)
+    local x1,y1, x2,y2 = Edge_line_coords(E, render_grid(SEEDS))
 
     local z = assert(E.rail_z)
 
@@ -941,7 +990,7 @@ end
 function Render_junction(LEVEL, A, S, dir, SEEDS, walls)
   -- this actually only does ONE side of the junction
 
-  local N = S:neighbor(dir, "NODIR", SEEDS)
+  local N = render_neighbor(S, dir, "NODIR", SEEDS)
 
   if N == "NODIR" then return end
 
@@ -1455,9 +1504,9 @@ function Render_sink_part(LEVEL, A, S, where, sink, SEEDS)
   --     and therefore require BOTH halves to belong to the area
 
   local function cell_corner_is_in_area(sx, sy, corner, area)
-    if not Seed_valid(sx, sy) then return false end
+    if not render_seed_valid(SEEDS, sx, sy) then return false end
 
-    local cell = SEEDS[sx][sy]
+    local cell = render_seed(SEEDS, sx, sy)
 
     -- ordinary square seed
     if not cell.diagonal then
@@ -1844,6 +1893,8 @@ function Render_void_area(LEVEL, A, S, SEEDS)
   -- Seal only void cells directly bordering occupied space. These
   -- also prevent placements and navigation probes just outside a room.
   if GAME.format ~= "4TAK" or not SEEDS or not A.seeds then return end
+  local grid = render_grid(SEEDS)
+  if type(grid) ~= "table" then return end
 
   -- Map every seed to the non-void areas covering it, built from the
   -- area list (complete before rendering) rather than the seed's top
@@ -1888,7 +1939,7 @@ function Render_void_area(LEVEL, A, S, SEEDS)
     end
     consider_seed(VS)
     for _, d in ipairs({{1,0},{-1,0},{0,1},{0,-1}}) do
-      local col = SEEDS[VS.sx + d[1]]
+      local col = grid[VS.sx + d[1]]
       consider_seed(col and col[VS.sy + d[2]])
     end
     if lo then
@@ -1910,7 +1961,7 @@ function Render_void_area(LEVEL, A, S, SEEDS)
         quad(VS.x1, VS.y1, VS.x2, VS.y2, hi, hi + 32)
         local shi = math.max(hi, lo + 32)
         local function nseed(dx, dy)
-          local c = SEEDS[VS.sx + dx]
+          local c = grid[VS.sx + dx]
           local N = type(c) == "table" and c[VS.sy + dy]
           return type(N) == "table" and N or nil
         end
@@ -1943,7 +1994,7 @@ function Render_void_area(LEVEL, A, S, SEEDS)
     local saved = Trans.TRANSFORM
     Trans.set({})
     local function seed_at2(sx, sy)
-      local c = SEEDS[sx]
+      local c = grid[sx]
       local N = type(c) == "table" and c[sy]
       return type(N) == "table" and N or nil
     end
@@ -1977,7 +2028,7 @@ function Render_void_area(LEVEL, A, S, SEEDS)
       enclosed[area] = true
       return true
     end
-    for sx, col in pairs(SEEDS) do
+    for sx, col in pairs(grid) do
       if type(col) == "table" then
         for sy, S in pairs(col) do
           if type(S) == "table" and S.sx == sx and S.sy == sy and
@@ -2167,6 +2218,24 @@ function Render_chunk(LEVEL, chunk, SEEDS)
   -- >>>>  handling "content" stuff too now  <<<<
   --
 
+  -- Story-local chunks (upper storeys, galleries, future basements) are
+  -- routed through the shared geometry/material pipeline using their story
+  -- context instead of base-room chunk fields.
+  if type(chunk) == "table" and chunk.story_room and chunk.is_story_chunk and
+     TAK4_STORY_CONTEXT and TAK4_STORY_CONTEXT.render_chunk then
+    local ctx
+    if render_is_ctx(SEEDS) then
+      ctx = SEEDS
+    else
+      local opts = { grid = render_grid(SEEDS) }
+      if LEVEL and LEVEL.tak4_seed_w and LEVEL.tak4_seed_h then
+        opts.grid_w, opts.grid_h = LEVEL.tak4_seed_w, LEVEL.tak4_seed_h
+      end
+      ctx = TAK4_STORY_CONTEXT.for_room(LEVEL, chunk.story_room, opts)
+    end
+    return TAK4_STORY_CONTEXT.render_chunk(LEVEL, chunk, ctx)
+  end
+
   -- unused closets will be rendered as void (elsewhere)
   if chunk.kind == "closet" and chunk.content == "void" then
     return
@@ -2210,9 +2279,9 @@ function Render_chunk(LEVEL, chunk, SEEDS)
       sx = sx + dx
       sy = sy + dy
 
-      if not Seed_valid(sx, sy) then break; end
+      if not render_seed_valid(SEEDS, sx, sy) then break; end
 
-      local N  = SEEDS[sx][sy]
+      local N  = render_seed(SEEDS, sx, sy)
       local NR = N and N:base_area() and N:base_area().room
 
       if NR ~= R then break; end
@@ -2812,8 +2881,8 @@ chunk.goal.action = "S1_OpenDoor"  -- FIXME IT SHOULD BE SET WHEN JOINER IS REND
 
     -- Hanging lights can intrude into a reserved upper stair or deck.
     if GAME.format == "4TAK" then
-      local S = Seed_from_coord(chunk.mx,chunk.my,SEEDS)
-      for _,span in ipairs(S.z_spans or {}) do
+      local S = render_seed_from_coord(SEEDS, chunk.mx, chunk.my)
+      for _,span in ipairs(S and S.z_spans or {}) do
         if span.kind == "crossing" or span.kind == "bridge" or
            span.kind == "stair" then return end
       end
@@ -3205,14 +3274,15 @@ chunk.goal.action = "S1_OpenDoor"  -- FIXME IT SHOULD BE SET WHEN JOINER IS REND
 
   if z2 then
     reqs.height = z2 - z1
-    assert(reqs.height > 0, 
-      "Chunk height bounding is 0!\n" .. 
-      z2 .. "-" .. z1 .."\n" .. 
+    assert(reqs.height > 0,
+      "Chunk height bounding is 0!\n" ..
+      z2 .. "-" .. z1 .."\n" ..
       table.tostr(chunk,1))
   end
 
 
-  -- handle secret closets and joiners to a secret room
+  -- Story-local chunks use the story seed context for all lookups above;
+  -- detect the context here for the shared prefab/skinning paths below.
   if chunk.is_secret then
     reqs.key = "secret"
   end
@@ -3546,8 +3616,8 @@ function Render_all_chunks(LEVEL, SEEDS)
     local def = Fab_pick(LEVEL, reqs)
     local skin1 = { floor=floor_mat }
 
-    local S1 = SEEDS[chunk.sx1][chunk.sy1]
-    local S2 = SEEDS[chunk.sx2][chunk.sy2]
+    local S1 = render_seed(SEEDS, chunk.sx1, chunk.sy1)
+    local S2 = render_seed(SEEDS, chunk.sx2, chunk.sy2)
 
     local T = Trans.box_transform(S1.x1, S1.y1, S2.x2, S2.y2, chunk.area.floor_h, 2)
 
@@ -3589,6 +3659,30 @@ function Render_all_chunks(LEVEL, SEEDS)
       end
       for _,chunk in pairs(R.joiners) do visit_chunk(chunk) end
       for _,chunk in pairs(R.pieces ) do visit_chunk(chunk) end
+    end
+
+    -- Story-local renderer pass: upper storey/gallery rooms (and future
+    -- below-ground stories) consume story_chunks through the same
+    -- Render_chunk entry point using their explicit story context.
+    if pass == 1 and GAME.format == "4TAK" and TAK4_STORY_CONTEXT and
+       TAK4_STORY_CONTEXT.render_rooms then
+      local story_grid = render_grid(SEEDS) or (LEVEL and LEVEL.tak4_seeds)
+      for _,SR in ipairs(TAK4_STORY_CONTEXT.render_rooms(LEVEL)) do
+        local opts = { grid = story_grid }
+        if LEVEL and LEVEL.tak4_seed_w and LEVEL.tak4_seed_h then
+          opts.grid_w, opts.grid_h = LEVEL.tak4_seed_w, LEVEL.tak4_seed_h
+        end
+        local ctx = TAK4_STORY_CONTEXT.for_room(LEVEL, SR, opts)
+        local chunks = SR.story_chunks or {}
+        for _,kind in ipairs({"floor", "ceil", "liquid"}) do
+          for _,chunk in ipairs(chunks[kind] or {}) do
+            local label = "story_chunk:" .. tostring(chunk.kind or kind) ..
+              ":room=" .. tostring(SR.name or SR.id or "?")
+            TAK4_DIAG.with_source(label,
+              function() Render_chunk(LEVEL, chunk, ctx) end)
+          end
+        end
+      end
     end
   end
 end
@@ -3679,8 +3773,9 @@ function Render_all_areas(LEVEL, SEEDS)
   end
   LEVEL._tak4_wall_batches = nil
 
-  for cx = 1, SEED_W + 1 do
-  for cy = 1, SEED_H + 1 do
+  local grid_w, grid_h = render_grid_dims(SEEDS)
+  for cx = 1, grid_w + 1 do
+  for cy = 1, grid_h + 1 do
     TAK4_DIAG.with_source("corner:" .. cx .. "," .. cy,
       function() Render_corner(LEVEL, cx, cy) end)
   end
@@ -3712,13 +3807,14 @@ function Render_all_areas(LEVEL, SEEDS)
   Render_skybox(LEVEL)
 
   if LEVEL.has_streets and PARAM.bool_road_markings == 1 then
-    Render_find_street_markings(LEVEL, SEEDS)
+    local street_grid = render_grid(SEEDS)
+    Render_find_street_markings(LEVEL, street_grid)
     Render_all_street_markings(LEVEL)
-    Render_establish_street_lanes(LEVEL, SEEDS)
-    Render_all_street_traffic(LEVEL, SEEDS)
+    Render_establish_street_lanes(LEVEL, street_grid)
+    Render_all_street_traffic(LEVEL, street_grid)
   end
 
-  Render_scenic_fabs(LEVEL, SEEDS)
+  Render_scenic_fabs(LEVEL, render_grid(SEEDS))
 
 end
 

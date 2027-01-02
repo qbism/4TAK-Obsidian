@@ -76,6 +76,30 @@ placement stage.
   with the same object references; storeys/nav/vertical code reads the
   canonical collection. No geometry or z-spans changed.
 
+### 4. Story-local renderer/prefab context (stage B1, landed)
+
+- `scripts/story_context_4TAK.lua` adds `TAK4_STORY_CONTEXT` and
+  `TAK4_ROOMS.render_context(LEVEL,R,opts)` with explicit seed-grid/cell
+  lookup, signed `story_index`, separate `ground_datum`, story materials,
+  area view, chunks/edges and exposure metadata; no global `SEEDS` reads.
+  Base rooms use the behavior-compatible base adapter.
+- `TAK4_STOREYS.build` populates each story room's `story_chunks` and
+  `story_edges` from cells/walls/openings/doors and publishes structural
+  slab/roof/wall-shell slots; it no longer emits bespoke room-shell walls,
+  floors or ceilings. `Render_all_chunks` consumes story chunks through
+  `Render_chunk`, sharing `TAK4_GEOMETRY.slab`/`build_walls` material and
+  skinning with the story area view. Structural slots remain in the builder;
+  stairs, spans, claims, door links, logs and room/gallery records are
+  unchanged.
+- Story exposure (`exposure`/`has_*_edges`, cell counts) is refreshed during
+  construction and at the end of `TAK4_VERTICAL.index` with explicit context
+  semantics; `TAK4_ROOMS.window_eligible` / `TAK4_STORY_CONTEXT.window_eligible`
+  expose window eligibility for any story edge. Base rooms keep their
+  existing behavior and empty story containers.
+- Remaining for stage B2: richer story prefab dressing, door/opening frames,
+  window prefab selection/skinning parity and broader story edge prefab
+  consumption through the same context hooks.
+
 ## Target model
 
 Today the generator has two notions of a room:
@@ -152,13 +176,15 @@ Target model:
 - Make bridge, gallery and stair links use the same room/link vocabulary in
   quest iteration and reachability validation as base-room connections.
 
-## Current next step: stage B renderer/prefab context and stage D parity
+## Current next step: stage B2 story prefab parity and stage D parity
 
 Stage A supplies the story-room data model (collection, signed story index,
-ground datum, ownership and empty story-local containers). Below-ground
-stories (stage C) are deferred. The next work is parameterizing rendering and
-prefab context by story (stage B) and making storey/gallery rooms first-class
-for gameplay budgets and quest/room iteration (stage D):
+ground datum, ownership and story-local containers); stage B1 supplies the
+story-local renderer/prefab context, shared structural shell rendering and
+exposure metadata. Below-ground stories (stage C) are deferred. The next work
+is stage B2 (richer story prefab/window/door-frame/skinning parity on the B1
+context) and stage D, making storey/gallery rooms first-class for gameplay
+budgets and quest/room iteration:
 
 - unified room iteration for gameplay budgets, interest/quality reports, quest
   metrics and key/goal reachability;

@@ -107,10 +107,18 @@ function TAK4_VERTICAL.index(LEVEL,SEEDS)
     -- Keep the active seed grid on the level so facade queries
     -- (TAK4_ROOMS.exposure) never depend on a global SEEDS lookup.
     LEVEL.tak4_seeds = SEEDS
+    if type(SEED_W) == "number" and type(SEED_H) == "number" then
+      LEVEL.tak4_seed_w, LEVEL.tak4_seed_h = SEED_W, SEED_H
+    end
     -- Ensure the canonical unified story collection exists even when no
     -- tower was built (base/surface story records with story_index = 0).
     if TAK4_ROOMS and TAK4_ROOMS.sync_story_collection then
       TAK4_ROOMS.sync_story_collection(LEVEL)
+    end
+    -- Refresh per-story exposure once cells and the explicit grid lookup
+    -- exist. Base room exposure is left untouched.
+    if TAK4_ROOMS and TAK4_ROOMS.refresh_all then
+      TAK4_ROOMS.refresh_all(LEVEL)
     end
   end
   return index
@@ -402,7 +410,7 @@ end
 -- adjacent occupied storey cell at the same elevation blocks exposure.
 local CARDINAL_DIRS = {2,4,6,8}
 local DIR_DX = {[2]=0,[4]=-1,[6]=1,[8]=0}
-local DIR_DY = {[2]=-1,[4]=0,[6]=1,[8]=1}
+local DIR_DY = {[2]=-1,[4]=0,[6]=0,[8]=1}
 
 local function seed_base_area(S)
   if type(S) ~= "table" then return nil end
@@ -428,8 +436,12 @@ local function is_border_dir(S,dir)
   return false
 end
 
-local function neighbor_seed(S,dir,seeds)
-  if not seeds or not S then return nil end
+local function neighbor_seed(S,dir,seeds,ctx)
+  if not S then return nil end
+  if ctx and type(ctx.neighbor) == "function" then
+    return ctx:neighbor(S,dir,nil)
+  end
+  if not seeds then return nil end
   if type(S.neighbor) == "function" then
     return S:neighbor(dir,nil,seeds)
   end
@@ -446,13 +458,12 @@ local function neighbor_seed(S,dir,seeds)
   return N
 end
 
-local function classify_exposure(LEVEL,R,cell,z,dir)
-  local seeds = type(LEVEL) == "table" and LEVEL.tak4_seeds or nil
+local function classify_exposure(LEVEL,R,cell,z,dir,seeds,ctx)
   local S = type(cell) == "table" and cell.seed or nil
   if type(seeds) ~= "table" or type(S) ~= "table" or S.is_dead then return nil end
   if not is_border_dir(S,dir) then return nil end
 
-  local N = neighbor_seed(S,dir,seeds)
+  local N = neighbor_seed(S,dir,seeds,ctx)
   if not N then
     -- Valid border with no neighbouring seed: the edge of the seed grid.
     return "sky"
@@ -493,15 +504,30 @@ end
 -- or another storey room at the same level. These tags let any story use
 -- window/overlook prefabs without checking whether it is story one.
 --
--- Seeded from TAK4_VERTICAL.index(LEVEL,SEEDS): uses LEVEL.tak4_seeds
--- (not a global) and SEED_CLASS.neighbor for diagonal/top halves.
+-- Seeded from TAK4_VERTICAL.index(LEVEL,SEEDS): uses LEVEL.tak4_seeds (or an
+-- explicit story context/grid passed as the third argument, never a global)
+-- and context/SEED_CLASS neighbor resolution for diagonal/top halves.
 -- Missing level/cell/grid data yields a sealed result, never a crash or
 -- spurious sky exposure. `has_open` is true for either "open" or "sky";
 -- `has_yard` and `has_sky` report those exact kinds.
-function TAK4_ROOMS.exposure(LEVEL,R)
+local function resolve_exposure_input(LEVEL, ctx_or_grid)
+  if type(ctx_or_grid) == "table" then
+    if ctx_or_grid.IS_STORY_CONTEXT then
+      local grid = ctx_or_grid.grid
+      if grid == nil and type(LEVEL) == "table" then grid = LEVEL.tak4_seeds end
+      return grid, ctx_or_grid
+    end
+    return ctx_or_grid, nil
+  end
+  return (type(LEVEL) == "table" and LEVEL.tak4_seeds or nil), nil
+end
+
+function TAK4_ROOMS.exposure(LEVEL,R,ctx_or_grid)
   if type(R) ~= "table" or type(R.cells) ~= "table" then
     return {dirs={},has_open=false,has_yard=false,has_sky=false}
   end
+  local seeds,ctx = resolve_exposure_input(LEVEL,ctx_or_grid)
+  if type(seeds) ~= "table" and ctx then seeds = ctx.grid end
   local dirs={}
   local priority={open=1,sky=2,yard=3}
   local function mark(dir,kind)
@@ -514,7 +540,7 @@ function TAK4_ROOMS.exposure(LEVEL,R)
       if z == nil then z = cell.floor_h end
       if z ~= nil then
         for _,dir in ipairs(CARDINAL_DIRS) do
-          local kind = classify_exposure(LEVEL,R,cell,z,dir)
+          local kind = classify_exposure(LEVEL,R,cell,z,dir,seeds,ctx)
           if kind then mark(dir,kind) end
         end
       end
@@ -533,21 +559,49 @@ function TAK4_ROOMS.exposure(LEVEL,R)
   return R.exposure
 end
 
-function TAK4_ROOMS.refresh_room(LEVEL,R)
+function TAK4_ROOMS.refresh_room(LEVEL,R,ctx_or_grid)
   if not TAK4_ROOMS.is_story_room(R) then return end
-  TAK4_ROOMS.exposure(LEVEL,R)
+  TAK4_ROOMS.exposure(LEVEL,R,ctx_or_grid)
   R.cell_count=#(R.cells or {})
   R.svolume=R.cell_count
 end
 
-function TAK4_ROOMS.refresh_all(LEVEL)
+function TAK4_ROOMS.refresh_all(LEVEL,ctx_or_grid)
+  local grid = ctx_or_grid
+  if type(grid) == "table" and grid.IS_STORY_CONTEXT then grid = grid.grid end
+  if grid == nil and type(LEVEL) == "table" then grid = LEVEL.tak4_seeds end
   for _,R in ipairs(TAK4_ROOMS.upper_story_rooms(LEVEL)) do
-    TAK4_ROOMS.refresh_room(LEVEL,R)
+    if TAK4_STORY_CONTEXT and TAK4_STORY_CONTEXT.for_room then
+      local ctx = TAK4_STORY_CONTEXT.for_room(LEVEL,R,{ grid = grid })
+      TAK4_ROOMS.refresh_room(LEVEL,R,ctx)
+    elseif grid ~= nil then
+      TAK4_ROOMS.refresh_room(LEVEL,R,grid)
+    else
+      TAK4_ROOMS.refresh_room(LEVEL,R)
+    end
   end
 end
 
 -- Room-facing helpers for systems that need to treat all stories alike.
 function TAK4_ROOMS.floor_of(R) return R and R.floor_h end
+
+-- Window eligibility from refreshed per-story exposure metadata. `dir` may be
+-- a cardinal direction or nil (any exposed edge). Sealed/nil edges are false.
+local WINDOW_EXPOSURE = { open = true, sky = true, yard = true }
+function TAK4_ROOMS.window_eligible(LEVEL, R, dir, ctx_or_grid)
+  if type(R) ~= "table" then return false, nil end
+  if R.exposure == nil and LEVEL ~= nil then
+    TAK4_ROOMS.exposure(LEVEL, R, ctx_or_grid)
+  end
+  local exp = R.exposure
+  if type(exp) ~= "table" then return false, nil end
+  if dir == nil then
+    return (exp.has_open == true or exp.has_yard == true or
+            exp.has_sky == true), nil
+  end
+  local kind = type(exp.dirs) == "table" and exp.dirs[dir] or nil
+  return (kind ~= nil and WINDOW_EXPOSURE[kind] == true), kind
+end
 
 function TAK4_ROOMS.queue_links(LEVEL,reach,changed_ref)
   -- Story links are unlocked room-to-room links. Used by post-build quest

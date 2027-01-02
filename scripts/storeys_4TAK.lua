@@ -487,6 +487,18 @@ function V.build(LEVEL, SEEDS, plate, plan, material)
       S.must_walk = true
     end
   end
+  local mats = plan.shell_materials or
+    { wall = material, floor = A.floor_mat or material, ceil = A.ceil_mat or material }
+  if entry then entry.story_materials = mats end
+  if wing then wing.story_materials = mats end
+  if annex_room then annex_room.story_materials = mats end
+
+  local slab_slot = {
+    x1 = x, y1 = y, x2 = X, y2 = Y,
+    z1 = plate.slab_bottom, z2 = upper,
+    wall = mats.wall, floor = mats.floor, ceil = mats.ceil,
+  }
+  local roof_slot
   local ax1,ay1,ax2,ay2
   if annex_room then
     if plan.dir==2 then ax1,ay1,ax2,ay2 = cx,cY,cX,Y
@@ -500,9 +512,13 @@ function V.build(LEVEL, SEEDS, plate, plan, material)
                       owner=annex_room,name=annex_room.name.." roof"})
         cell.roof_owner = annex_room
       end
-      local T = Trans.box_transform(ax1,ay1,ax2,ay2,roof,2)
-      T.fitted_z = V.slab
-      TAK4_GEOMETRY.slab(LEVEL,T,material,A.floor_mat or material,A.ceil_mat or material)
+      -- Structural roof/cap slot: emitted by the shared story renderer
+      -- (Render_chunk -> story context) with the same materials/transform.
+      roof_slot = {
+        x1 = ax1, y1 = ay1, x2 = ax2, y2 = ay2,
+        z1 = roof, z2 = roof + V.slab,
+        wall = mats.wall, floor = mats.floor, ceil = mats.ceil,
+      }
     end
   end
   refresh_room_story_ownership(entry)
@@ -631,7 +647,59 @@ function V.build(LEVEL, SEEDS, plate, plan, material)
       tower and tower.id or 0,level,annex_room.name,ax1,ay1,ax2,ay2,
       cx,cy,cX,cY,upper,roof,#centers)
   end
-  TAK4_GEOMETRY.build_walls(LEVEL,A,walls)
+
+  -- Structural shell slots: V.build now owns only vertical infrastructure
+  -- (slabs/roof slots, openings, stair cuts, dividers, links). The shared
+  -- story renderer consumes these slots through story_chunks/story_edges and
+  -- Render_chunk using the room's story context. Assign each wall run to the
+  -- story room it encloses so story_edges are room-local.
+  local function wall_room(w)
+    local horizontal = w.dir == 2 or w.dir == 8
+    local mid = (w.u1 + w.u2) / 2
+    local px, py
+    if horizontal then
+      px = mid
+      py = w.outside + (w.dir == 2 and 32 or -32)
+    else
+      px = w.outside + (w.dir == 4 and 32 or -32)
+      py = mid
+    end
+    local S = Seed_from_coord(px, py, SEEDS)
+    return S and cell_room[S] or entry
+  end
+  for _, w in ipairs(walls) do
+    w.room = wall_room(w)
+  end
+  local shell = {
+    walls = walls,
+    slab = slab_slot,
+    materials = mats,
+    openings = openings,
+    doors = plate.doors,
+  }
+  plate.story_shell = shell
+  plate.slab_slot = slab_slot
+
+  if TAK4_STORY_CONTEXT and TAK4_STORY_CONTEXT.populate then
+    local common = {
+      grid = SEEDS, materials = mats, host_area = A,
+      walls = walls, openings = openings, doors = plate.doors,
+    }
+    local function publish(R, extra)
+      local data = {}
+      for k, v in pairs(common) do data[k] = v end
+      for k, v in pairs(extra or {}) do data[k] = v end
+      TAK4_STORY_CONTEXT.populate(LEVEL, R, data)
+      local ctx = TAK4_STORY_CONTEXT.for_room(LEVEL, R, {
+        grid = SEEDS, materials = mats, host_area = A,
+      })
+      TAK4_STORY_CONTEXT.refresh_exposure(LEVEL, R, ctx)
+    end
+    publish(entry, { slab_slot = slab_slot, shell = shell, primary = true })
+    if wing then publish(wing, nil) end
+    if annex_room then publish(annex_room, { roof_slot = roof_slot }) end
+  end
+
   gui.printf("4TAK storeys: %s -> %s%s grid=128x128x192 xy=%d,%d..%d,%d floors=%d/%d clear=%d/%d stair=%d tower=%d\n",
     stair.from.name,entry.name,wing and " -> "..wing.name or "",x,y,X,Y,
     lower,upper,plate.slab_bottom-lower,roof-upper,stair.dir,tower and tower.id or 0)

@@ -30,6 +30,7 @@ gui.import("machinery_4TAK")
 gui.import("nav_4TAK")gui.import("autodetail")
 
 gui.import("seed")
+gui.import("vertical_4TAK")
 --gui.import("shapes")
 gui.import("grower")
 gui.import("area")

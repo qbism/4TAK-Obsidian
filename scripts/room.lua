@@ -4912,6 +4912,7 @@ function Room_build_all(LEVEL, SEEDS)
   if GAME.format == "4TAK" then
     TAK4_DIAG.with_source("mezzanine", function() Mezzanine_build_all(LEVEL, SEEDS) end)
     TAK4_DIAG.with_source("upper_crossing", function() TAK4_STOREYS.cross(LEVEL, SEEDS) end)
+    TAK4_DIAG.with_source("vertical_index", function() TAK4_VERTICAL.index(LEVEL, SEEDS) end)
   else
     Mezzanine_build_all(LEVEL, SEEDS)
   end

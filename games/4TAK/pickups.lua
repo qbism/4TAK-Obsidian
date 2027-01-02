@@ -22,7 +22,7 @@ local rename =
 
   am_bullet  = "bullets",
   am_shell   = "shells",
-  am_rocket  = "rocket",
+  am_rocket  = "rockets",  -- "rocket" is the weapon
   am_cell    = "cells",
   am_slug    = "slugs",
   am_grenade = "grenades",
@@ -54,6 +54,11 @@ for name, info in pairs(TAK4.PICKUPS) do
 end
 
 -- Extras that the 4.28 data did not include.
+
+-- Small bonuses are accents. Let normal kits supply sustained fights.
+TAK4.PICKUPS.potion.cluster = {2,3}
+TAK4.PICKUPS.potion.add_prob = 4
+TAK4.PICKUPS.helmet.cluster = {2,3}
 
 TAK4.PICKUPS.soul =
 {
@@ -110,9 +115,13 @@ TAK4.PICKUPS.enviro =
   add_prob = 8, time_limit = 30,
 }
 
--- box variants map to the same entities with bigger gifts
-
-TAK4.PICKUPS.bullet_box = { id = "ammo_bullets", kind = "ammo", add_prob = 60, give = { {ammo="bullet",count=100} }, storage_prob = 40, storage_qty = 2 }
-TAK4.PICKUPS.shell_box  = { id = "ammo_shells",  kind = "ammo", add_prob = 60, give = { {ammo="shell",count=20} },  storage_prob = 40, storage_qty = 2 }
-TAK4.PICKUPS.rocket_box = { id = "ammo_rockets", kind = "ammo", add_prob = 40, give = { {ammo="rocket",count=10} }, storage_prob = 30, storage_qty = 1 }
-TAK4.PICKUPS.cell_pack  = { id = "ammo_cells",   kind = "ammo", add_prob = 40, give = { {ammo="cell",count=100} },  storage_prob = 30, storage_qty = 1 }
+-- Storage variants spawn the same DLL entities with the same quantities.
+local function storage(name, prob, storage_prob, qty)
+  local item = table.copy(TAK4.PICKUPS[name])
+  item.add_prob, item.storage_prob, item.storage_qty = prob, storage_prob, qty
+  return item
+end
+TAK4.PICKUPS.bullet_box = storage("bullets",60,40,2)
+TAK4.PICKUPS.shell_box  = storage("shells",60,40,2)
+TAK4.PICKUPS.rocket_box = storage("rockets",40,30,1)
+TAK4.PICKUPS.cell_pack  = storage("cells",40,30,1)

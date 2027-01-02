@@ -19,4 +19,5 @@ PREFABS.TAK4_Wall_Office =
   bound_z1 = 0,
 
   tex_WALL = "?wall",
+  flat_WALL = "?wall",
 }

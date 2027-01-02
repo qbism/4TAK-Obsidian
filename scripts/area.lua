@@ -284,7 +284,7 @@ function AREA_CLASS.kill_it(A, LEVEL, remove_from_room, SEEDS)
   A.chunk = nil
 
   for _,S in pairs(A.seeds) do
-    S.area = nil
+    S:set_base_area(nil)
     S.room = nil
   end
 end
@@ -743,7 +743,8 @@ function Junction_init(LEVEL, SEEDS)
     if N == "NODIR" then goto skip end
 
     -- edge of map?
-    if not (N and N.area) then
+    local B = N and N:base_area()
+    if not B then
       local junc = Junction_lookup(LEVEL, A, "map_edge", "create_it")
       assert(junc)
 
@@ -751,9 +752,9 @@ function Junction_init(LEVEL, SEEDS)
       goto skip
     end
 
-    if N.area == S.area then goto skip end
+    if B == A then goto skip end
 
-    local junc = Junction_lookup(LEVEL, A, N.area)
+    local junc = Junction_lookup(LEVEL, A, B)
     assert(junc)
 
     if dir < 5 then
@@ -1151,7 +1152,7 @@ function Corner_get_area_sectors(corner)
 
   for _,S in ipairs(corner.seeds) do
 
-    if not S.area then return nil end
+    if not S:base_area() then return nil end
 
     -- get the actual polygon, including diagonal geometry
     local vertices = S:make_brush()
@@ -1197,7 +1198,7 @@ function Corner_get_area_sectors(corner)
       -- overlapping geometry means this is not a valid arrangement
       if sectors[sector] then return nil end
 
-      sectors[sector] = S.area
+      sectors[sector] = S:base_area()
     end
   end
 
@@ -1592,8 +1593,9 @@ function Area_find_neighbors(LEVEL, SEEDS)
   for _,dir in pairs(geom.ALL_DIRS) do
     local N = S:neighbor(dir, nil, SEEDS)
 
-    if N and N.area and N.area ~= A then
-      try_pair_up(A, N.area, nb_map)
+    local B = N and N:base_area()
+    if B and B ~= A then
+      try_pair_up(A, B, nb_map)
     end
   end -- A, S, dir
   end
@@ -1767,7 +1769,7 @@ function Area_locate_chunks(LEVEL, SEEDS)
       local N = SEEDS[x][y]
 
       if not N then return false end
-      if N.area ~= A then return false end
+      if N:base_area() ~= A then return false end
       if N.diagonal or N.chunk then return false end
     end -- x, y
     end
@@ -1815,8 +1817,8 @@ function Area_locate_chunks(LEVEL, SEEDS)
     end
 
     -- it *should* be the same area, but sanity check
-    if N1.area ~= A then return false end
-    if N2.area ~= A then return false end
+    if N1:base_area() ~= A then return false end
+    if N2:base_area() ~= A then return false end
 
     local nx1 = math.min(N1.sx, N2.sx)
     local ny1 = math.min(N1.sy, N2.sy)
@@ -1994,13 +1996,13 @@ function Area_find_inner_points(LEVEL, SEEDS)
       local NA = S:neighbor(4, nil, SEEDS)
       local NB = S:neighbor(2, nil, SEEDS)
 
-      if not (NA and NA.area == A) then goto skip end
-      if not (NB and NB.area == A) then goto skip end
+      if not (NA and NA:base_area() == A) then goto skip end
+      if not (NB and NB:base_area() == A) then goto skip end
 
       local NC = NA:neighbor(2, nil, SEEDS)
       local ND = NB:neighbor(4, nil, SEEDS)
 
-      if not (NC and NC.area == A) then goto skip end
+      if not (NC and NC:base_area() == A) then goto skip end
 
       -- we should reach the same seed going both ways
       if ND ~= NC then goto skip end
@@ -2055,9 +2057,10 @@ function Area_inner_points_for_group(LEVEL, R, group, where, SEEDS)
 
   local function same_group(S)
     if not S      then return false end
-    if not S.area then return false end
+    local A = S:base_area()
+    if not A then return false end
 
-    return S.area[area_field] == group
+    return A[area_field] == group
   end
 
 
@@ -2237,7 +2240,7 @@ function Area_pick_facing_rooms(LEVEL, SEEDS)
       for _,S in pairs(A.seeds) do
       for _,dir in pairs(geom.ALL_DIRS) do
         local N = S:neighbor(dir, nil, SEEDS)
-        local T = N and N.area
+        local T = N and N:base_area()
 
         if T and T.mode == "scenic" then
           local id = face_id(A.room, T)
@@ -2403,7 +2406,8 @@ function Area_divvy_up_borders(LEVEL, SEEDS)
 
   local function get_zborder(S)
     if S.zborder then return S.zborder end
-    return S.area and S.area.room
+    local A = S:base_area()
+    return A and A.room
   end
 
 
@@ -2419,11 +2423,11 @@ function Area_divvy_up_borders(LEVEL, SEEDS)
     for sx = LEVEL.absolute_x1, LEVEL.absolute_x2 do
       local S = SEEDS[sx][sy]
 
-      if not S.area then
+      if not S:base_area() then
         table.insert(list, S)
       end
 
-      if S.top and not S.top.area then
+      if S.top and not S.top:base_area() then
         table.insert(list, S.top)
       end
     end  -- sx, sy
@@ -2930,7 +2934,7 @@ function Area_divvy_up_borders(LEVEL, SEEDS)
 
       -- install into seeds
       for _,S in pairs(A.seeds) do
-        S.area = A
+        S:set_base_area(A)
         S.temp_area = nil
       end
     end

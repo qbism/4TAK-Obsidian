@@ -1236,10 +1236,6 @@ TAK4_LEGACY_MATERIALS = {
   L_WATER7   = { t="e3u3/water7" },
   L_WATER8   = { t="e1u1/water8" },
 
-  -- Oblige specific textures
-  O_CARVE    = { t="o_carve" },
-  O_BOLT     = { t="o_carve" },
-
 -- e1u1/+0btshoot1
 -- e1u1/+0btshoot2
 -- e1u3/+0butn1

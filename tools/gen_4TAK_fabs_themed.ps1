@@ -13,6 +13,11 @@
 $root = Join-Path $PSScriptRoot '..\games\4TAK\fabs'
 
 function Write-Manifest([string]$path, [string]$text) {
+  # Boxes carry the same placeholders on caps and sides. The prefab
+  # resolver looks up horizontal faces through flat_* independently.
+  $text = $text -replace '(?m)^(  tex_WALL = "\?wall",(?:\r?\n  tex_TRIM = "\?wall",)?)', {
+    $_.Value + "`n" + $_.Value.Replace('tex_', 'flat_')
+  }
   New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
   Set-Content -Path $path -Value $text -Encoding utf8
   Write-Output "wrote $path"
@@ -313,7 +318,7 @@ function Write-Window([string]$file, [string]$name, [string]$group, [string]$des
 
 # --- barred : metal bars across the pane ---
 
-Write-Window 'tak4_window_barred' 'TAK4_Window_Barred' 'barred' 'barred pane' 'e1u1/window1' {
+Write-Window '4TAK_window_barred' 'TAK4_Window_Barred' 'barred' 'barred pane' 'e1u1/window1' {
   param($m)
   Add-TAK4Box $m.world 24 8 32 28 12 96 'e1u1/metal1_1'
   Add-TAK4Box $m.world 48 8 32 52 12 96 'e1u1/metal1_1'
@@ -370,7 +375,7 @@ PREFABS.TAK4_Window_Tall =
 
 # --- grate : industrial grate pane ---
 
-Write-Window 'tak4_window_grate' 'TAK4_Window_Grate' 'grate' 'grate pane' 'e2u1/crush1_1' {
+Write-Window '4TAK_window_grate' 'TAK4_Window_Grate' 'grate' 'grate pane' 'e2u1/crush1_1' {
   param($m)
   Add-TAK4Box $m.world 16 8 32 24 12 96 'e2u1/support1_1'
   Add-TAK4Box $m.world 104 8 32 112 12 96 'e2u1/support1_1'

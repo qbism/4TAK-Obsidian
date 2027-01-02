@@ -4,15 +4,15 @@ TAK4_GEOMETRY = {}
 
 -- Store edge coordinates immediately: junctions reuse the same edge table.
 -- u runs along the wall; depth runs from the outside towards the room.
-function TAK4_GEOMETRY.add_wall(walls, T, dir, z1, z2, material, plain)
+function TAK4_GEOMETRY.add_wall(walls, T, dir, z1, z2, material, plain, panel)
   local b = T.bbox
   local horizontal = dir == 2 or dir == 8
   local outside = ({ [2]=b.y1, [8]=b.y2, [4]=b.x1, [6]=b.x2 })[dir]
   local key = table.concat({dir, outside, z1, z2, material,
-                            T.tak4_floor and 1 or 0, plain and 1 or 0}, ":")
+                            T.tak4_floor and 1 or 0, plain and 1 or 0, panel and panel.name or ""}, ":")
   table.insert(walls, {
     key=key, dir=dir, outside=outside, z1=z1, z2=z2, plain=plain,
-    footing=T.tak4_floor, material=material,
+    footing=T.tak4_floor, material=material, panel=panel,
     u1=horizontal and b.x1 or b.y1, u2=horizontal and b.x2 or b.y2
   })
 end
@@ -289,6 +289,10 @@ local function build_wall(LEVEL, area, w)
                 screen=finish(LEVEL,area,4,area.id), lamp=prefix.."light"}
   local previous
   local plan = area.room and area.room.tak4_plan
+  local panel = w.panel
+  if panel and not panel.relief_cost then
+    panel.relief_cost = #Fab_load_map(panel).brushes - 1
+  end
   for i=1,bays do
     local left, right = boundary(i-1), boundary(i)
     local mid = (left+right)/2
@@ -299,7 +303,16 @@ local function build_wall(LEVEL, area, w)
       if plan then plan.remaining = plan.remaining - 1 end
     end
     local part = pick_bay(LEVEL, area, w, i, right-left-32, previous)
-    if part then
+    -- Keep the continuous backing and corner cuts. Fit one authored
+    -- panel per run, leaving other bays for the room's functional kit.
+    if i == 1 and panel and height >= 128 and right-left >= 128 and
+       (not plan or plan.remaining >= panel.relief_cost) then
+      local insert = placement(mid-64,mid+64,8,24,w.z1)
+      insert.fitted_y = nil
+      insert.tak4_wall_panel = true
+      Fabricate(LEVEL,area.room,panel,insert,{{wall=w.material}})
+      if plan then plan.remaining = plan.remaining - panel.relief_cost end
+    elseif part then
       local def = part.def
       local offset = def.z_fit and 0 or math.max(0, math.min(def.mount or 0, height-part.height-16))
       local insert = placement(mid-part.width/2,mid+part.width/2, 8,16, w.z1+offset)

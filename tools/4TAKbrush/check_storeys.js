@@ -171,7 +171,19 @@ if (crossing) {
   console.log(crossing[0]);
 }
 const bridges=[...log.matchAll(/4TAK bridge: bridge=(\d+) kind=tower-tower from=(\S+) to=(\S+) z=(-?\d+) width=(\d+) clear=(\d+) axis=(x|y) x1=(-?\d+) y1=(-?\d+) x2=(-?\d+) y2=(-?\d+)/g)];
-if (process.argv.includes('--bridge')) assert(bridges.length,'expected a tower-to-tower bridge');
+if (process.argv.includes('--bridge')) {
+  assert(bridges.length,'expected a tower-to-tower bridge');
+  const summary=lastLog.match(/4TAK CHECK: \S+: exit reachable, .*?lock keys \[([^\]]*)\]/);
+  assert(summary,'missing reachable exit summary');
+  const locks=summary[1].split(/,\s*/).filter(Boolean);
+  assert(locks.length,'bridge progression fixture needs a locked exit route');
+  for (const key of locks) {
+    assert(lastLog.includes(`NAV: tower bridge withheld=${key} exit_reachable=false`),
+      `bridge must not bypass ${key}`);
+  }
+  const nav=lastLog.match(/NAV: (\d+) nodes, ([\d.]+) links on/);
+  assert(nav && +nav[1]<32768 && +nav[2]*2<32768,'NAV3 signed index budget exceeded');
+}
 const bridgeRoutes=[];
 for (const bridge of bridges) {
   const [id,from,to,zs,ws,cs,axis,x1s,y1s,x2s,y2s]=bridge.slice(1);
@@ -179,16 +191,23 @@ for (const bridge of bridges) {
   assert(/^STOREY_ROOM_/.test(from) && /^STOREY_ROOM_/.test(to),'bridge endpoints must be storey rooms');
   assert.equal(Number(ws),192,'bridge must be 192 wide');
   assert.equal(Number(cs),144,'bridge must have 144 clear');
-  assert(new RegExp(`NAV: bridge bridge=${id} links=\\d+ valid=true`).test(log),
+  assert(new RegExp(`NAV: bridge bridge=${id} links=[1-9]\\d* valid=true`).test(lastLog),
     `bridge ${id} failed nav validation`);
+  function landing(name,x,y) {
+    const group=towerRoutes.find(g=>g.stack.some(p=>p[1].split(' -> ').slice(1).includes(name) &&
+      +p[7]===z && +p[2]<x && x<+p[4] && +p[3]<y && y<+p[5]));
+    assert(group,`bridge ${id}: wrong landing for ${name}`);
+    return group.tower;
+  }
+  assert.notEqual(landing(from,x1,y1),landing(to,x2,y2),'bridge must connect distinct towers');
+  assert.equal(axis==='x'?y1:x1,axis==='x'?y2:x2,'skewed bridge');
+  const length=axis==='x'?x2-x1:y2-y1;
+  assert(length>=256 && length%128===0,'invalid bridge length');
   for (const offset of [-80,0,80]) {
-    for (let t=0;t<=1.0001;t+=0.25) {
-      const along = axis==='x'
-        ? [Math.round(x1+(x2-x1)*t), Math.round(y1+(y2-y1)*t)]
-        : [Math.round(x1+(x2-x1)*t), Math.round(y1+(y2-y1)*t)];
-      const x=axis==='x'?along[0]:along[0]+offset;
-      const y=axis==='x'?along[1]+offset:along[1];
+    for (let d=0;d<=length;d+=16) {
+      const x=x1+(axis==='x'?d:offset),y=y1+(axis==='y'?d:offset);
       walk(x,y,z);
+      assert(!solid([x,y,z+143]),`bridge ${id}: low ceiling at ${x},${y}`);
     }
   }
   console.log(bridge[0]);

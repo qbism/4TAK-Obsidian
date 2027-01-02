@@ -272,8 +272,8 @@ function Connect_directly(P, LEVEL, SEEDS)
   C.E1 = E1 ; E1.conn = C
   C.E2 = E2 ; E2.conn = C
 
-  C.A1 = assert(E1.S.area)
-  C.A2 = assert(E2.S.area)
+  C.A1 = assert(E1.area)
+  C.A2 = assert(E2.area)
 
   -- error check from MSSP
   if C.A1.room ~= C.R1 or C.A2.room ~= C.R2 then
@@ -294,8 +294,8 @@ function Connect_directly(P, LEVEL, SEEDS)
   return C
 
 --[[
-gui.debugf("E1.S = %s  dir = %d  area = %s\n", E1.S.name, E1.dir, E1.S.area.name)
-gui.debugf("E2.S = %s  dir = %d  area = %s\n", E2.S.name, E2.dir, E2.S.area.name)
+gui.debugf("E1.S = %s  dir = %d  area = %s\n", E1.S.name, E1.dir, E1.area.name)
+gui.debugf("E2.S = %s  dir = %d  area = %s\n", E2.S.name, E2.dir, E2.area.name)
 --]]
 
 --[[

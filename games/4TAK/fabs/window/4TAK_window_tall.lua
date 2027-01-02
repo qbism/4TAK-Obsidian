@@ -27,4 +27,6 @@ PREFABS.TAK4_Window_Tall =
 
   tex_WALL = "?wall",
   tex_TRIM = "?wall",
+  flat_WALL = "?wall",
+  flat_TRIM = "?wall",
 }

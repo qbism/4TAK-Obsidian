@@ -66,6 +66,19 @@ function raw_add_brush(brush)
     if b and t and (t - b) < 0.01 then
       return
     end
+
+    -- City uses this window motif as masonry. Its stock WAL defaults
+    -- to CONTENTS_WINDOW, which cannot seal the BSP. Override that face
+    -- only on ordinary solids; preserve authored glass and clip brushes.
+    local props = brush[1]
+    if props.m == "solid" and not props.contents and not props.noclip and
+       not props.detail and not props.link_entity then
+      for _,face in ipairs(brush) do
+        if face.tex == "e3u1/window4_1" and not face.contents then
+          face.contents = 1 -- CONTENTS_SOLID
+        end
+      end
+    end
   end
 
   brush[1].ambient = AMBIENT_LIGHT[1]

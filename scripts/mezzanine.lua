@@ -1078,8 +1078,8 @@ function Mezzanine_place_gameplay_all(LEVEL)
         if prob > 0 then
           if info.kind == "powerup" then
             tab[name] = prob * 2
-          elseif name == "mega" or name == "medikit" then
-            tab[name] = prob
+          elseif (name == "mega" or name == "medikit") and OB_CONFIG.health ~= "none" then
+            tab[name] = prob * HEALTH_FACTORS[OB_CONFIG.health]
           end
         end
       end
@@ -1092,12 +1092,13 @@ function Mezzanine_place_gameplay_all(LEVEL)
     local function pick_monster()
       local tab = {}
 
-      for name, qty in pairs(LEVEL.global_pal or {}) do
-        local info = GAME.MONSTERS[name]
-
-        if info and qty > 0 and not info.boss_type and not info.liquid_only then
+      -- Repeat a host encounter that passed its visit-time weapon gates.
+      -- The player's end-of-map inventory is too generous here.
+      for _,enemy in ipairs(MEZ.room.monster_list or {}) do
+        local info = enemy.info
+        if info and not info.boss_type and not info.liquid_only then
           if (info.r or 16) <= 24 and (info.h or 56) <= 64 then
-            tab[name] = info.prob or 50
+            tab[info.name] = info.prob or 50
           end
         end
       end
@@ -1163,7 +1164,7 @@ function Mezzanine_place_gameplay_all(LEVEL)
 
     -- a small monster encounter ---------------------------------------
 
-    local num_mons = MEZ.kind == "bridge" and 0 or rand.irange(1, 3)
+    local num_mons = MEZ.kind == "bridge" and 0 or rand.irange(1, 2)
 
     for i = 1, num_mons do
       local mon = pick_monster()
@@ -1228,7 +1229,7 @@ function Mezzanine_build_all(LEVEL, SEEDS)
 
   local built = 0
 
-  -- Allocate up to the configured number of independent towers. Height-
+  -- Select one independent tower per eligible host room. Height-
   -- planned rooms are preferred; a naturally tall room can still supply
   -- a two-floor tower when the seed cannot host a switchback.
   local tower_candidates = {}

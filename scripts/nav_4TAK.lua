@@ -117,7 +117,7 @@ function NavTAK4_build(LEVEL)
   -- NAV3 file stores link targets/indices as s16: total directed
   -- links must stay under 32767 or the whole .nav is dropped.
   local link_total = 0
-  local LINK_BUDGET = 26000
+  local LINK_BUDGET = 32000
 
   local function add_link(a, b, ltype, flags, door_keys)
     if a == b then return end
@@ -182,6 +182,8 @@ function NavTAK4_build(LEVEL)
     -- the interpolated line still validates.  Avoid sampling
     -- exactly on seed boundaries (wall face planes).
     local dist = math.sqrt((B.x - A.x) ^ 2 + (B.y - A.y) ^ 2)
+    local swim = A.swim or B.swim
+    if swim and dist > 140 then return false, "swim span" end
     local nsamp = math.min(12, math.max(2, math.ceil(dist / 48)))
     if math.abs(A.z - B.z) > 24 then nsamp = math.min(12, nsamp + 2) end
 
@@ -194,7 +196,7 @@ function NavTAK4_build(LEVEL)
       if gui.trace_ray(x, y, z + 16, x, y, z + 56, "p") then
         return false, string.format("head@%.0f,%.0f,%.0f", x, y, z)
       end
-      if not gui.trace_ray(x, y, z + 16, x, y, z - 64, "p") then
+      if not swim and not gui.trace_ray(x, y, z + 16, x, y, z - 64, "p") then
         return false, string.format("floor@%.0f,%.0f,%.0f", x, y, z)
       end
     end
@@ -237,11 +239,17 @@ function NavTAK4_build(LEVEL)
     if nodes[a].room == nodes[b].room and not door_keys and ltype ~= LINK_TELEPORT then
       local ra, rb = root(a), root(b)
       if ra == rb then
-        local A, B = nodes[a], nodes[b]
-        local dist = (A.x-B.x)^2 + (A.y-B.y)^2 + (A.z-B.z)^2
-        shortcuts[#shortcuts+1] = {a=a, b=b, kind=ltype, flags=flags, dist=dist}
-        pending[a] = (pending[a] or 0) + 1
-        pending[b] = (pending[b] or 0) + 1
+        -- Terrain grid loops are optional; spend the limited NAV3 link
+        -- budget on connectivity and indoor shortcuts first.
+        local outdoor = (nodes[a].area and nodes[a].area.mode == "nature") or
+                        (nodes[b].area and nodes[b].area.mode == "nature")
+        if not (nodes[a].terrain_cell and nodes[b].terrain_cell) and not outdoor then
+          local A, B = nodes[a], nodes[b]
+          local dist = (A.x-B.x)^2 + (A.y-B.y)^2 + (A.z-B.z)^2
+          shortcuts[#shortcuts+1] = {a=a, b=b, kind=ltype, flags=flags, dist=dist}
+          pending[a] = (pending[a] or 0) + 1
+          pending[b] = (pending[b] or 0) + 1
+        end
         return false
       end
       parent[math.max(ra,rb)] = math.min(ra,rb)
@@ -300,16 +308,64 @@ function NavTAK4_build(LEVEL)
   -- Probe one seed for standable node points.  Sparse mode keeps
   -- the classic 2 nodes/seed; dense mode (reactive pass below)
   -- probes a 16u grid and keeps up to 4 farthest-point nodes.
-  -- Outdoor (nature/scenic) areas probe only even seed columns
-  -- (half the horizontal density) unless forced by the caller.
+  -- Terrain cells have their own elevations, sometimes several hundred
+  -- units from the area's entry height. Sample each 64-unit cell at its
+  -- actual floor before falling back to a seed-wide height search.
   local function probe_seed(S, R, A, flags, is_stair, z_lo, z_hi, dense_mode, force)
     local x, y = S.mid_x, S.mid_y
     local guess = S.floor_h or A.floor_h
     if is_stair then guess = (z_lo + z_hi) / 2 end
 
-    if not force and (A.mode == "nature" or A.mode == "scenic")
-    and (S.sx % 2 == 1) then
-      return {}
+    if not dense_mode and A.mode == "nature" and A.blobs then
+      -- Keep a sparse backbone over the 64-unit terrain cells. Each
+      -- seed contributes up to two opposing cells so narrow ledges
+      -- survive while node/link counts stay inside the NAV3 budget.
+      local cands = {}
+      for cx=(S.sx-A.base_sx)*2+1,(S.sx-A.base_sx)*2+2 do
+        for cy=(S.sy-A.base_sy)*2+1,(S.sy-A.base_sy)*2+2 do
+          local B = A.blobs[cx] and A.blobs[cx][cy]
+          if B and B.floor_h then
+            local px,py = A.base_x+cx*64-32,A.base_y+cy*64-32
+            local liquid = B.is_liquid or B.floor_mat == "_LIQUID"
+            local ok
+            if liquid then
+              -- Deep pools are swim surfaces: the bed is far below the
+              -- liquid plane, so a standing-floor probe never succeeds.
+              ok = not gui.trace_ray(px,py,B.floor_h+8,px,py,B.floor_h+56,"p")
+            else
+              ok = stand_ok(px,py,B.floor_h)
+            end
+            if ok then
+              local f = flags
+              if liquid then
+                f = f + NODE_UNDERWATER
+                if LEVEL.liquid and LEVEL.liquid.damage then
+                  f = f + NODE_HAZARD + NODE_NOMONSTERS
+                end
+              end
+              table.insert(cands,{px,py,B.floor_h,f,liquid})
+            end
+          end
+        end
+      end
+      if #cands > 0 then
+        local best_i = #cands
+        for j=2,#cands-1 do
+          local d = (cands[1][1]-cands[j][1])^2+(cands[1][2]-cands[j][2])^2
+          local bd = (cands[1][1]-cands[best_i][1])^2+(cands[1][2]-cands[best_i][2])^2
+          if d > bd then best_i = j end
+        end
+        local ids = {}
+        local picked = best_i > 1 and {1,best_i} or {1}
+        for _,i in ipairs(picked) do
+          local c = cands[i]
+          local id = add_node(c[1],c[2],c[3],R,A,c[4])
+          nodes[id].terrain_cell = true
+          if c[5] then nodes[id].swim = true end
+          table.insert(ids,id)
+        end
+        return ids
+      end
     end
 
     local probe_offsets = {}
@@ -442,7 +498,26 @@ function NavTAK4_build(LEVEL)
   for sx, row in pairs(seed_nodes) do
     if gui.abort() then return end
     for sy, ids in pairs(row) do
-      for _, d in ipairs({ { 1, 0 }, { 0, 1 }, { 1, 1 }, { 1, -1 }, { 2, 0 } }) do
+      -- A path may turn inside one seed, especially on a narrow ledge.
+      for i,a in ipairs(ids) do
+        if nodes[a].area.mode == "nature" then
+          for j=i+1,#ids do
+            local b = ids[j]
+            local dz = math.abs(nodes[a].z-nodes[b].z)
+            if dz <= MAX_STEP and link_ok(a,b) then
+              add_link_once(a,b,link_type(dz),0)
+            end
+          end
+        end
+      end
+      local offsets = {{1,0},{0,1},{1,1},{1,-1},{2,0}}
+      if nodes[ids[1]] and nodes[ids[1]].area.mode == "nature" then
+        -- Cell nodes already cover the 64-unit terrain grid. Diagonals
+        -- and two-seed jumps add redundant links and exhaust the NAV3
+        -- link budget on large parks.
+        offsets = {{1,0},{0,1}}
+      end
+      for _, d in ipairs(offsets) do
         local nrow = seed_nodes[sx + d[1]]
         local others = nrow and nrow[sy + d[2]]
 
@@ -1356,6 +1431,7 @@ function NavTAK4_build(LEVEL)
             local S = new_seed_of[nid]
 
             for _, d in ipairs({{1,0},{-1,0},{0,1},{0,-1},{1,1},{1,-1},{-1,1},{-1,-1},{2,0},{-2,0}}) do
+              if N.terrain_cell and (math.abs(d[1])+math.abs(d[2])>1) then goto skip_dir end
               local row = seed_nodes[S.sx + d[1]]
               local others = row and row[S.sy + d[2]]
               if others then
@@ -1382,7 +1458,9 @@ function NavTAK4_build(LEVEL)
                 end
               end
             end
+            ::skip_dir::
 
+            if not N.terrain_cell then
             for _, oid in ipairs(nearby(N.x, N.y)) do
               if oid ~= nid and nodes[oid].room == R and not nodes[oid].mezz then
                 local O = nodes[oid]
@@ -1394,6 +1472,7 @@ function NavTAK4_build(LEVEL)
                   add_link_once(nid, oid, link_type(dz), 0)
                 end
               end
+            end
             end
           end
         end
@@ -1499,7 +1578,7 @@ function NavTAK4_build(LEVEL)
       ids[j] = id
     end
     local ends = {}
-    for _,spec in ipairs({{bridge.from,1},{bridge.to,#ids}}) do
+    for side,spec in ipairs({{bridge.from,1},{bridge.to,#ids}}) do
       local room,endid = spec[1],spec[2]
       local N = nodes[ids[endid]]
       local best,dist
@@ -1508,15 +1587,15 @@ function NavTAK4_build(LEVEL)
         if M.storey == room and math.abs(M.z-N.z) <= 16 then
           local d = (M.x-N.x)^2 + (M.y-N.y)^2
           if d <= 192^2 and (not best or d<dist or (d==dist and id<best))
-             and link_ok(endid,id) then best,dist = id,d end
+             and link_ok(ids[endid],id) then best,dist = id,d end
         end
       end
-      if best then ends[endid] = best else valid=false end
+      if best then ends[side] = best else valid=false end
     end
     local route = {}
     if ends[1] then table.insert(route,ends[1]) end
     for _,id in ipairs(ids) do table.insert(route,id) end
-    if ends[#ids] then table.insert(route,ends[#ids]) end
+    if ends[2] then table.insert(route,ends[2]) end
     for i=2,#route do
       if not link_ok(route[i-1],route[i]) then valid=false ; break end
     end
@@ -1784,8 +1863,12 @@ function NavTAK4_build(LEVEL)
         end
       end
     end
-    if reached_exit and exit_node and flood_from_start(false, k)[exit_node] then
-      table.insert(progression, "exit reachable without " .. k)
+    if reached_exit and exit_node then
+      local bypass = flood_from_start(false, k)[exit_node]
+      if LEVEL.storeys and LEVEL.storeys.bridges then
+        gui.printf("NAV: tower bridge withheld=%s exit_reachable=%s\n",k,tostring(not not bypass))
+      end
+      if bypass then table.insert(progression, "exit reachable without " .. k) end
     end
   end
 

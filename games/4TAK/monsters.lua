@@ -31,7 +31,6 @@ TAK4.MONSTERS =
     attack = "hitscan",
     density = 1.5,
     room_size = "any",
-    give = { {ammo="bullet",count=5} },
     weap_prefs = { shotty=1.2, chain=1.5 },
     species = "soldier",
     infight_damage = 1.5,
@@ -49,7 +48,6 @@ TAK4.MONSTERS =
     attack = "hitscan",
     density = 1.3,
     room_size = "any",
-    give = { {ammo="bullet",count=6} },
     weap_prefs = { shotty=1.2, chain=1.5 },
     species = "soldier",
     infight_damage = 2.5,
@@ -67,7 +65,6 @@ TAK4.MONSTERS =
     attack = "hitscan",
     density = 1.0,
     room_size = "any",
-    give = { {ammo="shell",count=4} },
     weap_prefs = { shotty=1.3, chain=1.4 },
     species = "soldier",
     weap_needed = { shotty=true },
@@ -86,7 +83,6 @@ TAK4.MONSTERS =
     attack = "hitscan",
     density = 1.0,
     room_size = "any",
-    give = { {ammo="bullet",count=10} },
     weap_prefs = { shotty=1.2, chain=1.2, super=1.2 },
     species = "soldier",
     weap_needed = { shotty=true },
@@ -159,7 +155,6 @@ TAK4.MONSTERS =
     attack = "missile",
     density = 0.8,
     room_size = "large",
-    give = { {ammo="grenade",count=2} },
     weap_prefs = { chain=1.2, super=1.3 },
     species = "gunner",
     weap_needed = { chain=true },
@@ -195,7 +190,6 @@ TAK4.MONSTERS =
     attack = "support",
     density = 0.5,
     room_size = "any",
-    give = { {health=15} },
     species = "medic",
     weap_needed = { chain=true },
     infight_damage = 2.0,
@@ -270,7 +264,6 @@ TAK4.MONSTERS =
     attack = "missile",
     density = 0.35,
     room_size = "large",
-    give = { {ammo="rocket",count=3} },
     weap_prefs = { rocket=1.4, bfg=1.5 },
     species = "tank",
     weap_needed = { rocket=true },
@@ -341,7 +334,6 @@ TAK4.MONSTERS =
     attack = "missile",
     density = 0.25,
     room_size = "large",
-    give = { {ammo="grenade",count=4} },
     species = "gunner",
     weap_needed = { rocket=true },
     infight_damage = 7.0,
@@ -360,7 +352,6 @@ TAK4.MONSTERS =
     attack = "support",
     density = 0.25,
     room_size = "large",
-    give = { {health=25} },
     species = "medic",
     weap_needed = { rocket=true },
     infight_damage = 3.0,
@@ -537,51 +528,18 @@ TAK4.MONSTERS =
 }
 
 --------------------------------------------------------------------
---  merge the Oblige 4.28 4TAK roster
+-- Keep the native tier, weapon requirements and theme names. Import
+-- only the two extra land encounters with valid DLL classnames.
 --------------------------------------------------------------------
 
 gui.import("legacy_monsters")
 
-local our_mon_names = {}
-
-for name in pairs(TAK4.MONSTERS) do
-  if name ~= "replace_all" then our_mon_names[name] = true end
+for _,name in ipairs({"tank_cmdr","Huge_flyer"}) do
+  local info = TAK4_LEGACY_MONSTERS[name]
+  info.level,info.prob,info.density = 9,6,0.08
+  info.boss,info.boss_type = true,"tough"
+  info.weap_needed = {rocket=true,bfg=true}
+  info.attack = info.attack or "missile"
+  TAK4.MONSTERS[name] = info
 end
-
-local legacy_mon_ids = {}
-
-for _, info in pairs(TAK4_LEGACY_MONSTERS) do
-  if info.id then legacy_mon_ids[info.id] = true end
-end
-
-table.merge(TAK4.MONSTERS, TAK4_LEGACY_MONSTERS)
-
--- drop our duplicates of legacy monsters (legacy entries stay)
-for name in pairs(our_mon_names) do
-  local info = TAK4.MONSTERS[name]
-
-  if info and info.id and legacy_mon_ids[info.id] then
-    TAK4.MONSTERS[name] = nil
-  end
-end
-
--- annotate the bosses so the boss planner can use them
-local boss_types =
-{
-  monster_supertank = "tough",
-  monster_guardian  = "tough",
-  monster_carrier   = "tough",
-  monster_makron    = "tough",
-  monster_jorg      = "tough",
-  monster_shambler  = "nasty",
-  monster_widow     = "nasty",
-  monster_guncmdr   = "minor",
-  monster_medic_commander = "minor",
-}
-
-for _, info in pairs(TAK4.MONSTERS) do
-  if type(info) == "table" and info.id and boss_types[info.id] then
-    info.boss_type = boss_types[info.id]
-    info.boss = true
-  end
-end
+TAK4.MONSTERS.Huge_flyer.float = true

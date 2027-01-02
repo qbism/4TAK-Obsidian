@@ -1153,6 +1153,7 @@ function Monster_fill_room(LEVEL, R, SEEDS)
     if not info.room_size then return 1 end
 
     if R.room_size == "any" then return 1 end
+    if GAME.format == "4TAK" and info.room_size == "any" then return 1 end
 
     -- a good match
     if info.room_size == R.room_size then return 1 end
@@ -1482,7 +1483,7 @@ function Monster_fill_room(LEVEL, R, SEEDS)
       palette[mon] = list[mon]
 
       gui.debugf("  #%d %s\n", i, mon)
-      LEVEL.mon_stats[mon] = (LEVEL.mon_stats[mon] or 0) + 1
+      if GAME.format ~= "4TAK" then LEVEL.mon_stats[mon] = (LEVEL.mon_stats[mon] or 0) + 1 end
 
       list[mon] = nil
     end
@@ -1530,7 +1531,7 @@ function Monster_fill_room(LEVEL, R, SEEDS)
 	  palette[mon] = prob
 
       gui.debugf("  #%d %s\n", i, mon)
-      LEVEL.mon_stats[mon] = (LEVEL.mon_stats[mon] or 0) + 1
+      if GAME.format ~= "4TAK" then LEVEL.mon_stats[mon] = (LEVEL.mon_stats[mon] or 0) + 1 end
     end
 
     -- 4TAK encounter arc : the intro teaches the level's first new
@@ -1711,9 +1712,26 @@ function Monster_fill_room(LEVEL, R, SEEDS)
 
   local occupied, coop_queue = {}, {}
 
+  local function blocks_crossing(x,y,r)
+    if GAME.format ~= "4TAK" then return false end
+    for _,c in ipairs(LEVEL.tak4_crossings or {}) do
+      local d,u = x-c.x,y-c.y
+      if c.dir == 8 then d,u = u,d end
+      if math.abs(u) < r+24 then
+        for _,side in ipairs(c.sides) do
+          if d*side.sign >= 0 and d*side.sign < 96+24*side.steps+64+r then
+            return true
+          end
+        end
+      end
+    end
+    return false
+  end
+
   local function place_coop(M)
     local x,y,z,r = M.x,M.y,M.z,M.r
     local function fits(px, py)
+      if blocks_crossing(px,py,r) then return false end
       for _,N in ipairs(occupied) do
         if math.abs(px-N.x) < r+N.r and math.abs(py-N.y) < r+N.r and
            z < N.z+N.h and N.z < z+M.h then return false end
@@ -1752,6 +1770,7 @@ function Monster_fill_room(LEVEL, R, SEEDS)
       info = assert(GAME.MONSTERS[mon])
     end
 
+    if blocks_crossing(x,y,info.r or 16) then return end
     table.insert(R.monster_list, { info=info, is_cage=(mode == "cage") })
 
     -- check if spot is in water
@@ -1803,20 +1822,9 @@ function Monster_fill_room(LEVEL, R, SEEDS)
 
     -- 4TAK skill filtering (global spawnflags)
     if GAME.format == "4TAK" then
-      local sf = 0
-      local rank = math.floor(spot.rank or 0)
-
-      if rank >= 3 then
-        sf = sf + 0x100          -- not on easy
-      elseif rank <= 1 then
-        sf = sf + 0x400          -- not on hard
-      end
-
-      if info.boss_type then
-        sf = sf + 0x100          -- bosses never on easy
-      end
-
-      if sf > 0 then props.spawnflags = sf end
+      -- Translate the shared minimum skill to Quake exclusion flags.
+      -- Hard includes the entire encounter; never add the same bit twice.
+      if skill >= 2 then props.spawnflags = skill == 3 and 0x300 or 0x100 end
     end
 
     LEVEL.mon_count = LEVEL.mon_count + 1
@@ -1839,11 +1847,11 @@ function Monster_fill_room(LEVEL, R, SEEDS)
       local r = info.r or 16
       table.insert(occupied, {x=x, y=y, z=z, r=r, h=info.h or 56})
 
-      if rand.odds(coop_perc) then
+      if not info.boss_type and rand.odds(coop_perc) then
         local coop_props =
         {
           angle = angle,
-          spawnflags = 0x4000,
+          spawnflags = 0x4000 + (props.spawnflags or 0),
         }
 
         local w, h = geom.box_size(spot.x1, spot.y1, spot.x2, spot.y2)

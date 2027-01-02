@@ -983,6 +983,9 @@ function TAK4_FACILITY.install(LEVEL, SEEDS)
   install_machinery(LEVEL, SEEDS)
   if not best then return end
   local S,A,def = best.S,best.A,best.def
+  -- A train or conveyor can claim the fan site after candidate scoring.
+  -- Recheck before Fabricate emits any brushes or registers a mover.
+  if not clear(LEVEL,A,S) then return end
   local z = A.ceil_h-Fab_load_map(def).bbox.dz
   local T = Trans.box_transform(S.x1+16,S.y1+16,S.x2-16,S.y2-16,z,2)
   Fabricate(LEVEL,A.room,def,T,{})

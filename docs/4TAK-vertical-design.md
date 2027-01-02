@@ -18,8 +18,21 @@ decorative.
 - Specialized mezzanine navigation, plus a parametrically built multi-stop
   freight elevator.
 
-Most layout, room growth and render code still treats each XY seed as having
-one `S.area`. The storey planner adds a local room graph within that layout.
+Horizontal growth, area assignment and room collection use `S:base_area()`
+and `S:set_base_area(A)` before heights exist. The backing `S.area` remains
+available to legacy callers. Once a caller knows the elevation, use
+`S:area_at(z)` for ownership or `S:space_at(z)` for an indexed interval.
+An area lookup falls back to base ownership in a gap; it cannot establish
+clearance. Upper rooms can share their host area, so use `space.room` for
+room identity.
+
+The index covers both halves of diagonal seeds. Explicit span areas take
+precedence over cell areas and base ownership, including during planning
+before indexing. Windows pass their opening elevation through both edge
+constructors; connections retain the resulting edge areas. Edge storage is
+still one slot per direction. Rendering, navigation and placement still
+have callers to migrate. Run `lua tools/4TAKbrush/test_vertical.lua` from
+the repository root with Lua 5.4 for the ownership regression test.
 
 ## First connected storeys
 
@@ -46,13 +59,51 @@ independently.
 
 Tower ground floors connect through the base room graph. Upper floors may also
 receive a direct tower bridge when two selected towers have backing rooms in
-the same unlocked component, adjacent host-room space, and matching absolute
+the same unlocked component, contiguous host space, and matching absolute
 floor elevations. The bridge reserves 192-wide x 144-clear endpoints before
 walls, emits its deck, walls and roof, opens only the local wall segment, and
 projects a bidirectional NAV route. It is skipped when those conditions do not
 hold; no bridge is fabricated across a lock boundary. The legacy raised room
 crossing is now a collection (`LEVEL.tak4_crossings`, up to two non-overlapping
 instances), each with its own NAV route and validation.
+
+### Tower bridge regression
+
+Normal selection takes one candidate per room. The `Deanship` test adds a
+second candidate within ROOM_8's high bay. Both towers are built by the
+generator; the test supplies no geometry, NAV links or key locations. This
+exercises same-hall traversal without relying on a rare alignment of separate
+rooms. `tools/4TAKbrush/test_bridges.lua` covers separate rooms on both axes
+and rejects locked, offset, obstructed, low and uneven spans.
+
+In a **fresh scratch runner** with current scripts and game data, use single
+map, Base, auto size, four storeys, normal gameplay and seed `Deanship`.
+From the repository root, with `$r` pointing to that copy:
+
+```powershell
+Add-Content "$r/scripts/mezzanine.lua" -Value ("`n" + (Get-Content tools/4TAKbrush/bridge_fixture.lua -Raw)) -Encoding ascii
+./tools/seed_sweep.ps1 -Runner $r -Seeds Deanship -Compile
+$map = "$r/leakcheck_build/maps/4TAK_01"
+node tools/4TAKbrush/check_storeys.js "$map.map" "$r/LOGS.txt" --bridge --key --crossing "--route=$r/route.txt"
+./tools/traversal/test.ps1 -Bsp "$map.bsp" -Route "$r/route.txt"
+```
+
+The single-tower control uses a fresh copy with `local selected = {tower_candidates[1]}`
+in `Mezzanine_build_all`, omits the fixture and replaces `--bridge` with
+`--floors=4`. For the unmodified selection, omit both floor and bridge flags.
+`--bridge` checks distinct landings, three lanes, headroom, NAV3 index limits,
+the reachable exit and each withheld-key flood. The movement route travels
+both ways across the deck and replays each tower's stairs separately.
+
+| Deanship selection | Reachable upper nodes | Geometry probes | Pmove waypoints |
+| --- | ---: | ---: | ---: |
+| First tower only | 354/354 | 286 | 30 |
+| Normal four towers | 844/844 | 645 | 61 |
+| Five towers with bridge | 892/892 | 794 | 69 |
+
+All three compiled. The bridge linked STOREY_ROOM_17 and STOREY_ROOM_8
+at z=160, with four NAV links. Aggregate usage was 5,760 nodes and 26,042
+directed links. Withholding blue, red or yellow separately blocked the exit.
 
 `bool_tak4_mezzanine` still controls the vertical pass. Generic mezzanines
 keep their own `max_per_level` budget; tower floors no longer consume it.
@@ -212,7 +263,7 @@ single-area representation; this is a guardrail, not the completed 3D index.
 - Taller, broad plates receive sparse perimeter support posts, helping the
   raised geometry read as a structure instead of a floating slab.
 - The storey graph now gives upper rooms distinct identities. Setbacks,
-  atrium openings and links between separate towers remain future work.
+  atrium openings remain future work. See the bridge regression above.
 
 ### 3. Vertical circulation and elevated connections — existing integration, next increment
 

@@ -395,11 +395,19 @@ function Render_edge(LEVEL, E, SEEDS, walls)
       reqs.theme_override = A.room.theme.theme_override
     end
 
+    -- Diagonal cells have a single fixed hull. Use the room's wall
+    -- material for themed groups without asking for a straight panel.
+    if GAME.format == "4TAK" and reqs.where == "diagonal" and not E.plain then
+      local corner = PREFABS.TAK4_Wall_Themed_Diagonal
+      if corner.group[reqs.group] then return corner end
+    end
     local def = Fab_pick(LEVEL, reqs, sel(reqs.group, "none_ok", nil))
 
     -- autodetail and prefab control override
     if E.plain then
-      if reqs.where == "edge" then def = PREFABS["Wall_plain"]
+      if GAME.format == "4TAK" then
+        def = reqs.where == "edge" and PREFABS.TAK4_Wall_Edge or PREFABS.TAK4_Wall_Diagonal
+      elseif reqs.where == "edge" then def = PREFABS["Wall_plain"]
       elseif reqs.where == "diagonal" then def = PREFABS["Wall_plain_diag"] end
     end
 
@@ -629,9 +637,10 @@ function Render_edge(LEVEL, E, SEEDS, walls)
       -- including scenic shorelines with no fence_FLOOR.
       T.tak4_floor = true
     end
-    if walls and def.file == "wall/4TAK_wall.map" and not geom.is_corner(dir)
+    if walls and (def.file == "wall/4TAK_wall.map" or def.tak4_wall_panel) and not geom.is_corner(dir)
        and wall_deep == 16 and z2 > z1 then
-      TAK4_GEOMETRY.add_wall(walls, T, dir, z1, z2, skin.wall, E.plain)
+      TAK4_GEOMETRY.add_wall(walls, T, dir, z1, z2, skin.wall, E.plain,
+                             def.tak4_wall_panel and def)
       return
     end
     Fabricate(LEVEL, A.room, def, T, { skin })
@@ -2284,13 +2293,20 @@ function Render_chunk(LEVEL, chunk, SEEDS)
   end
 
 
-  local function place_tak4_key_item(chunk)
-    -- 4TAK fabs do not carry the key thing themselves: place the
-    -- actual key at the important spot.  One item per key type is enough
-    -- (4TAK shares keys between players), and the canonical classname
-    -- keeps every naming layer in agreement.
+  local function place_tak4_pickup(chunk)
     if GAME.format ~= "4TAK" then return end
 
+    -- 4TAK item prefabs contain the pedestal/closet and a spot marker.
+    -- Emit the planned reward explicitly, just as for key goals.
+    if chunk.content == "WEAPON" or chunk.content == "ITEM" then
+      local name = assert(chunk.content_item)
+      Trans.entity(name,chunk.mx,chunk.my,z1+8)
+      LEVEL.item_stats = LEVEL.item_stats or {}
+      LEVEL.item_stats[name] = (LEVEL.item_stats[name] or 0)+1
+      return
+    end
+
+    -- Keys are shared between players. Emit one per canonical classname.
     local key_goal = chunk.goal
 
     if not (key_goal and key_goal.kind == "KEY" and key_goal.item) then return end
@@ -2363,7 +2379,7 @@ function Render_chunk(LEVEL, chunk, SEEDS)
 
     Fabricate(LEVEL, R, def, T, { skin })
 
-    place_tak4_key_item(chunk)
+    place_tak4_pickup(chunk)
 
     if goal and (goal.kind == "SWITCH" or goal.kind == "LOCAL_SWITCH") then
       goal.action = def.door_action or "S1_OpenDoor"
@@ -2604,7 +2620,8 @@ chunk.goal.action = "S1_OpenDoor"  -- FIXME IT SHOULD BE SET WHEN JOINER IS REND
     local item = assert(chunk.content_item)
     if (R.is_start or R.is_hallway) and not chunk.lock then
       -- bare item
-      Trans.entity(item, chunk.mx, chunk.my, z1)
+      if GAME.format == "4TAK" then place_tak4_pickup(chunk)
+      else Trans.entity(item, chunk.mx, chunk.my, z1) end
     else
       content_big_item(chunk, item)
     end
@@ -2793,6 +2810,13 @@ chunk.goal.action = "S1_OpenDoor"  -- FIXME IT SHOULD BE SET WHEN JOINER IS REND
       error("Unknown ceiling thang: " .. tostring(chunk.content))
     end
 
+    -- Hanging lights can intrude into a reserved upper stair or deck.
+    if GAME.format == "4TAK" then
+      local S = Seed_from_coord(chunk.mx,chunk.my,SEEDS)
+      for _,span in ipairs(S.z_spans or {}) do
+        if span.kind == "crossing" or span.kind == "bridge" then return end
+      end
+    end
     Ambient_push(chunk.area.lighting)
 
     local def = assert(chunk.prefab_def)
@@ -3427,10 +3451,9 @@ chunk.goal.action = "S1_OpenDoor"  -- FIXME IT SHOULD BE SET WHEN JOINER IS REND
     LEVEL._tak4_low_count = (LEVEL._tak4_low_count or 0) + 1
   end
 
-  -- a KEY goal inside a closet is rendered here (floor chunks go through
-  -- build_important), so the key entity needs placing in both paths
-  if what == "KEY" then
-    place_tak4_key_item(chunk)
+  -- Closets use this path; floor chunks go through build_important.
+  if what == "KEY" or what == "WEAPON" or what == "ITEM" then
+    place_tak4_pickup(chunk)
   end
 
   Ambient_pop()
@@ -5229,6 +5252,12 @@ function Render_cells(LEVEL, area)
     local height = B.is_sky and area._tak4_sky_region and area._tak4_sky_region.plane or B.ceil_h
     if GAME.format == "4TAK" and B.is_sky then
       -- Align isolated cave skylights before the writer snaps both faces outward.
+      -- The structural roof fill spans the cave's nominal ceiling. A
+      -- skylight above it leaves the irregular rim open to the void.
+      if area.mode == "nature" and not area.external_sky and
+         not area._tak4_sky_region and area.ceil_h then
+        height = math.min(height,area.ceil_h)
+      end
       height = math.ceil(height / 16) * 16
     end
     local bottom = { b=height }

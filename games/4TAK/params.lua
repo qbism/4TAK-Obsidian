@@ -46,8 +46,8 @@ TAK4.PARAMETERS =
 
   skip_monsters = { 20, 30, 45 },
 
-  monster_factor = 1.0,
-  health_factor  = 1.0,
+  monster_factor = 0.65,
+  health_factor  = 0.8,
   ammo_factor    = 1.0,
   time_factor    = 1.0,
 

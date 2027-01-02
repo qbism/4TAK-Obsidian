@@ -1367,7 +1367,7 @@ function Grower_determine_coverage(SEEDS, LEVEL)
   for sy = 1, SEED_H do
     local S = SEEDS[sx][sy]
 
-    if S.area or (S.top and S.top.area) then
+    if S:base_area() or (S.top and S.top:base_area()) then
       seed_count = seed_count + 1
     end
   end
@@ -1404,7 +1404,7 @@ function Grower_split_liquids(SEEDS, LEVEL)
     for _,dir in pairs(geom.ALL_DIRS) do
       local N = S:neighbor(dir, nil, SEEDS)
 
-      if N and N.area == S.area and not N.mark_contiguous then
+      if N and N:base_area() == S:base_area() and not N.mark_contiguous then
         grow_contiguous_area(N, list)
       end
     end
@@ -1422,7 +1422,7 @@ function Grower_split_liquids(SEEDS, LEVEL)
     A2.seeds = seed_list
 
     for _,S in pairs(seed_list) do
-      S.area = A2
+      S:set_base_area(A2)
 
       table.kill_elem(A.seeds, S)
     end
@@ -1432,7 +1432,7 @@ function Grower_split_liquids(SEEDS, LEVEL)
 
 
   local function check_at_seed(S, mode)
-    local A = S.area
+    local A = S:base_area()
 
     if not A then return end
     if not A.room then return end
@@ -1493,13 +1493,14 @@ function Grower_split_liquids(SEEDS, LEVEL)
         end
 
         assert(S)
-        assert(S.area == A)
+        assert(S:base_area() == A)
 
         local T = R.symmetry:transform(S, SEEDS)
 
-        if T and T.area and T.area.room == R and T.area.mode == A.mode then
-          A.peer = T.area
-          T.area.peer = A
+        local peer = T and T:base_area()
+        if peer and peer.room == R and peer.mode == A.mode then
+          A.peer = peer
+          peer.peer = A
         end
       end
       ::skip::
@@ -1852,7 +1853,7 @@ function Grower_grammatical_pass(SEEDS, LEVEL, R, pass, apply_num, stop_prob,
 
 
   local function what_in_there(S)
-    local A = S.area
+    local A = S:base_area()
     if not A then return "-" end
     if not A.room then return "?" end
     return A.name
@@ -1860,10 +1861,10 @@ function Grower_grammatical_pass(SEEDS, LEVEL, R, pass, apply_num, stop_prob,
 
 
   local function unset_seed(S)
-    local A = assert(S.area)
+    local A = assert(S:base_area())
     assert(A.room)
 
-    S.area = nil
+    S:set_base_area(nil)
 
     table.kill_elem(A.seeds, S)
   end
@@ -1872,15 +1873,16 @@ function Grower_grammatical_pass(SEEDS, LEVEL, R, pass, apply_num, stop_prob,
   local function set_seed(S, A)
     assert(A.room)
 
-    if S.area == A then return end
+    local old = S:base_area()
+    if old == A then return end
 
-    if S.area then
-      assert(S.area.room == R, "Shape Grower: If Debugging Messages is on, " ..
+    if old then
+      assert(old.room == R, "Shape Grower: If Debugging Messages is on, " ..
       "please check last shape rule printed.")
       unset_seed(S)
     end
 
-    S.area = A
+    S:set_base_area(A)
 
     table.insert(A.seeds, S)
 
@@ -2278,12 +2280,12 @@ function Grower_grammatical_pass(SEEDS, LEVEL, R, pass, apply_num, stop_prob,
       local S2 = S:raw_neighbor(ext_dir, nil, SEEDS)
       local N2 = S2 and S2:neighbor(dir2, nil, SEEDS)
 
-      if N and S2 and N2 and not S.top and not S2.top and not N.top and not N2.top
+      local A, B = S:base_area(), N and N:base_area()
+      if A and B and S2 and N2 and not S.top and not S2.top and not N.top and not N2.top
       and not S2.no_assignment and not N2.no_assignment
       and not S2.chunk and not N2.chunk
-      and S.area and N.area and S2.area and N2.area
-      and S2.area == S.area and N2.area == N.area
-      and S.area.room == c_out.R1 and N.area.room == c_out.R2 then
+      and S2:base_area() == A and N2:base_area() == B
+      and A.room == c_out.R1 and B.room == c_out.R2 then
         long = 2
       else
         gui.debugf("CLEARANCE: edge conn at %s could not widen to 2 seeds\n", S.name)
@@ -2300,7 +2302,7 @@ function Grower_grammatical_pass(SEEDS, LEVEL, R, pass, apply_num, stop_prob,
     c_out.long = long
 --[[
 stderrf("transform_connection: (%d %d) dir %d --> (%d %d) S=%s A=%s dir=%d\n",
-info.x, info.y, info.dir, sx, sy, S.name, S.area.name, dir2)
+info.x, info.y, info.dir, sx, sy, S.name, S:base_area().name, dir2)
 stderrf("prelim_conn %s --> %s : S=%s dir=%d\n", c_out.R1.name, c_out.R2.name, S.name, c_out.dir)
 --]]
   end
@@ -2505,7 +2507,7 @@ stderrf("prelim_conn %s --> %s : S=%s dir=%d\n", c_out.R1.name, c_out.R2.name, S
 
 
   local function match_a_magic_element(S, E1)
-    local A = S.area
+    local A = S:base_area()
 
     if E1.what == "all" then return true end
 
@@ -2598,7 +2600,7 @@ stderrf("prelim_conn %s --> %s : S=%s dir=%d\n", c_out.R1.name, c_out.R2.name, S
 
     -- for "!", require nothing there at all
     if E1.kind == "free" and E1.utterly then
-      if S.area then return false end
+      if S:base_area() then return false end
       if S.disabled_R == R then return false end
 
       if not Seed_inside_boundary(LEVEL, S.sx, S.sy) then
@@ -2620,7 +2622,7 @@ stderrf("prelim_conn %s --> %s : S=%s dir=%d\n", c_out.R1.name, c_out.R2.name, S
 
 
     -- do we have an area in current room?
-    local A = S.area
+    local A = S:base_area()
     if A and A.room ~= R then A = nil end
 
     if E1.kind == "free" then
@@ -2667,10 +2669,10 @@ stderrf("prelim_conn %s --> %s : S=%s dir=%d\n", c_out.R1.name, c_out.R2.name, S
     end
 
     local S = SEEDS[sx][sy]
-    local A = S.area
+    local A = S:base_area()
 
     if not A then return false end
-    if S.diagonal and S.top.area ~= A then return false end
+    if S.diagonal and S.top:base_area() ~= A then return false end
 
     if A.room ~= R then return false end
 
@@ -2756,7 +2758,7 @@ stderrf("prelim_conn %s --> %s : S=%s dir=%d\n", c_out.R1.name, c_out.R2.name, S
     end
 
     if E2.kind == "free" then
-      if S.area then
+      if S:base_area() then
         unset_seed(S)
       end
 
@@ -2867,8 +2869,8 @@ stderrf("prelim_conn %s --> %s : S=%s dir=%d\n", c_out.R1.name, c_out.R2.name, S
       end
 
       if E2.assignment then
-        if S .area then unset_seed(S)  end
-        if S2.area then unset_seed(S2) end
+        if S:base_area() then unset_seed(S)  end
+        if S2:base_area() then unset_seed(S2) end
 
         S:join_halves()
 
@@ -2905,7 +2907,7 @@ stderrf("prelim_conn %s --> %s : S=%s dir=%d\n", c_out.R1.name, c_out.R2.name, S
       if E2B.assignment or E2T.assignment then
 
         -- split the seed
-        local A = S.area
+        local A = S:base_area()
         if A then unset_seed(S) end
 
         S:split(math.min(dir, 10 - dir))
@@ -3217,7 +3219,7 @@ stderrf("prelim_conn %s --> %s : S=%s dir=%d\n", c_out.R1.name, c_out.R2.name, S
           if ok then
             local S = SEEDS[try_x][try_y]
             ok = S and not S.top and not S.chunk and not S.no_assignment
-              and (not S.area or S.area.room == R)
+              and (not S:base_area() or S:base_area().room == R)
           end
 
           if ok then
@@ -4027,9 +4029,9 @@ end
             local column = SEEDS[sx]
 
             if column and column[sy] == S and
-               S.area == A and
+               S:base_area() == A and
                (not S.diagonal or
-                (S.top and S.top.area == A))
+                (S.top and S.top:base_area() == A))
             then
               local seen_column = seen[sx]
 
@@ -5544,9 +5546,9 @@ function Grower_flatten_outdoor_fences()
        R:add_area(R.dummy_liquid)
     end
 
-    S.area = R.dummy_liquid
+    S:set_base_area(R.dummy_liquid)
 
-    table.insert(S.area.seeds, S)
+    table.insert(R.dummy_liquid.seeds, S)
   end
 
 
@@ -5561,8 +5563,8 @@ function Grower_flatten_outdoor_fences()
 
       local S = SEEDS[x2][y2]
 
-      if S.area then return end
-      if S.top and S.top.area then return end
+      if S:base_area() then return end
+      if S.top and S.top:base_area() then return end
     end
 
 
@@ -5571,7 +5573,7 @@ function Grower_flatten_outdoor_fences()
 
     if Seed_valid(x2, y2) then
       local S = SEEDS[x2][y2]
-      assert(not S.area)
+      assert(not S:base_area())
 
       S.park_border = true
     end
@@ -5601,18 +5603,19 @@ function Grower_flatten_outdoor_fences()
         local S = sel(pass == 1, S1, S2)
         if not S then goto skip end
 
-        if not S.area then
+        local A = S:base_area()
+        if not A then
           table.insert(change_list, S)
           goto skip
         end
 
-        if S.area.mode == "liquid" then
+        if A.mode == "liquid" then
           goto skip
         end
 
         -- once we hit a non-liquid area, stop
 
-        if S.area.room == R then
+        if A.room == R then
           for _,N in pairs(change_list) do
             set_liquid(R, N)
           end
@@ -5633,7 +5636,7 @@ function Grower_flatten_outdoor_fences()
     if not S then return end
     if not S.diagonal then return end
 
-    if S.area then return end
+    if S:base_area() then return end
 
     -- require at least two liquid neighbors in same room
     local nb_count = 0
@@ -5642,13 +5645,11 @@ function Grower_flatten_outdoor_fences()
     for _,dir in pairs(geom.ALL_DIRS) do
       local N = S:neighbor(dir)
 
-      if N and N.area and
-         N.area.room == R and
-         N.area.mode == "liquid"
-      then
+      local A = N and N:base_area()
+      if A and A.room == R and A.mode == "liquid" then
         nb_count = nb_count + 1
 
-        if not nb_area then nb_area = N.area end
+        if not nb_area then nb_area = A end
       end
     end
 

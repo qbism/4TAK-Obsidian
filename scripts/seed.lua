@@ -216,6 +216,16 @@ BASE_Y = 0
 
 SEED_CLASS = {}
 
+-- Horizontal growth precedes floor assignment. Keep its ownership separate
+-- from area_at(z); a layout edit must never select an upper room.
+function SEED_CLASS.base_area(S)
+  return S.area
+end
+
+function SEED_CLASS.set_base_area(S, A)
+  S.area = A
+end
+
 --
 -- convert a square seed to a pair of diagonal seeds.
 -- the 'S' parameter becomes the bottom half.
@@ -268,7 +278,7 @@ function SEED_CLASS.join_halves(S)
   S2.is_dead = true
   S2.diagonal = "dead"
 
-  S2.area = nil
+  S2:set_base_area(nil)
   S2.room = nil
   S2.edge = nil
   S2.z_spans = nil
@@ -847,7 +857,7 @@ function Seed_squarify(LEVEL, SEEDS)
   for sy = 1, SEED_H do
     local S = SEEDS[sx][sy]
 
-    if S.diagonal and S.top.area == S.area then
+    if S.diagonal and S.top:base_area() == S:base_area() then
       S:join_halves()
     end
   end -- sx, sy
@@ -1006,24 +1016,25 @@ function Seed_dump_rooms(SEEDS)
     if S.diagonal == 1 then return "\\" end
     if S.diagonal == 3 then return "/" end
 
-    if S.area then
-      if S.area.chunk then
-        if S.area.chunk.kind == "closet" then return "#" end
-        if S.area.chunk.kind == "joiner" then 
-          if S.area.chunk.from_dir == 2 then return "|" end
-          if S.area.chunk.from_dir == 4 then return "-" end
-          if S.area.chunk.from_dir == 6 then return "-" end
-          if S.area.chunk.from_dir == 8 then return "|" end
+    local A = S:base_area()
+    if A then
+      if A.chunk then
+        if A.chunk.kind == "closet" then return "#" end
+        if A.chunk.kind == "joiner" then
+          if A.chunk.from_dir == 2 then return "|" end
+          if A.chunk.from_dir == 4 then return "-" end
+          if A.chunk.from_dir == 6 then return "-" end
+          if A.chunk.from_dir == 8 then return "|" end
         end
-        if S.area.chunk.kind == "stair" then
-          if S.area.chunk.from_dir == 2 then return "↑" end
-          if S.area.chunk.from_dir == 4 then return "→" end
-          if S.area.chunk.from_dir == 6 then return "←" end
-          if S.area.chunk.from_dir == 8 then return "↓" end
+        if A.chunk.kind == "stair" then
+          if A.chunk.from_dir == 2 then return "↑" end
+          if A.chunk.from_dir == 4 then return "→" end
+          if A.chunk.from_dir == 6 then return "←" end
+          if A.chunk.from_dir == 8 then return "↓" end
         end
       end
 
-      if S.area.mode == "liquid" then return "~" end
+      if A.mode == "liquid" then return "~" end
     end
 
     if R.is_outdoor then
@@ -1098,8 +1109,8 @@ function Seed_save_svg_image(filename, SEEDS, LEVEL)
 
     if S2 == "NODIR" then return end
 
-    local A1 = S1.area
-    local A2 = S2 and S2.area
+    local A1 = S1:base_area()
+    local A2 = S2 and S2:base_area()
 
     local color = "#777"
     local lin_w = 2
@@ -1252,8 +1263,8 @@ function Seed_draw_minimap(SEEDS, LEVEL)
 
     if S2 == "NODIR" then return end
 
-    local A1 = S1.area
-    local A2 = S2 and S2.area
+    local A1 = S1:base_area()
+    local A2 = S2 and S2:base_area()
 
     local R1 = A1 and A1.room
     local R2 = A2 and A2.room
@@ -1327,7 +1338,7 @@ end
 ------------------------------------------------------------------------
 
 
-function Edge_new(kind, S, dir, long, LEVEL, SEEDS)
+function Edge_new(kind, S, dir, long, LEVEL, SEEDS, z)
   -- Note: 'S' must be the left-most seed of a long edge
 
   local EDGE =
@@ -1336,7 +1347,7 @@ function Edge_new(kind, S, dir, long, LEVEL, SEEDS)
     dir = dir,
     long = long,
     kind = kind,
-    area = S.area
+    area = z and S:area_at(z) or S:base_area()
   }
 
   -- add it into each seed
@@ -1385,7 +1396,7 @@ function Edge_new(kind, S, dir, long, LEVEL, SEEDS)
 end
 
 
-function Edge_new_opposite(kind, S, dir, long, LEVEL, SEEDS)
+function Edge_new_opposite(kind, S, dir, long, LEVEL, SEEDS, z)
   local N = S:neighbor(dir, nil, SEEDS)
   assert(N)
 
@@ -1394,19 +1405,19 @@ function Edge_new_opposite(kind, S, dir, long, LEVEL, SEEDS)
     if not N then
       S.error = true
       gui.printf(table.tostr(S) .. "\n")
-      gui.printf(table.tostr(S.area) .. "\n")
+      gui.printf(table.tostr(S:base_area()) .. "\n")
       gui.printf(Seed_dump_rooms(SEEDS) .. "\n")
       error("Edge_new_opposite -> Encountered unusual diagonal combination. Check log pl0x.")
     end
   end
 
-  return Edge_new(kind, N, 10-dir, long, LEVEL, SEEDS)
+  return Edge_new(kind, N, 10-dir, long, LEVEL, SEEDS, z)
 end
 
 
-function Edge_new_pair(kind1, kind2, S, dir, long, LEVEL, SEEDS)
-  local E1 = Edge_new         (kind1, S, dir, long, LEVEL, SEEDS)
-  local E2 = Edge_new_opposite(kind2, S, dir, long, LEVEL, SEEDS)
+function Edge_new_pair(kind1, kind2, S, dir, long, LEVEL, SEEDS, z)
+  local E1 = Edge_new         (kind1, S, dir, long, LEVEL, SEEDS, z)
+  local E2 = Edge_new_opposite(kind2, S, dir, long, LEVEL, SEEDS, z)
 
   E1.peer = E2
   E2.peer = E1
@@ -1654,11 +1665,11 @@ function CHUNK_CLASS.is_open_to_sky(chunk, R, SEEDS)
 
     local S = SEEDS[sx][sy]
 
-    local A = S.area
+    local A = S:base_area()
     if not (A and area_open_to_sky(A)) then return false end
 
     if S.diagonal then
-      A = S.top.area
+      A = S.top:base_area()
       if not (A and area_open_to_sky(A)) then return false end
     end
     ::skip::
@@ -1699,11 +1710,11 @@ function CHUNK_CLASS.is_open_to_room(chunk, R)
 
     local S = SEEDS[sx][sy]
 
-    local A = S.area
+    local A = S:base_area()
     if not (A and area_open_to_room(A)) then return false end
 
     if S.diagonal then
-      A = S.top.area
+      A = S.top:base_area()
       if not (A and area_open_to_room(A)) then return false end
     end
     ::skip::

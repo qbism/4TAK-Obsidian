@@ -20,4 +20,6 @@ PREFABS.TAK4_Wall_Tech =
 
   tex_WALL = "?wall",
   tex_TRIM = "?wall",
+  flat_WALL = "?wall",
+  flat_TRIM = "?wall",
 }

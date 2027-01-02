@@ -2799,6 +2799,17 @@ function Fabricate(LEVEL, room, def, T, skins)
   end
 
   Fab_replacements (LEVEL, fab)
+  if T.tak4_wall_panel then
+    -- The nine 4TAK wall maps start with a 16-unit backing box. The
+    -- batched wall already owns it. Clip the rectangular relief at its
+    -- front face (some ribs begin inside the backing).
+    table.remove(fab.brushes,1)
+    for _,brush in ipairs(fab.brushes) do
+      for _,v in ipairs(brush) do
+        if v.y then v.y = math.max(0,v.y-16) end
+      end
+    end
+  end
   ob_invoke_hook_with_table("prefab_fabricated", fab)
 
   fab.state = "skinned"

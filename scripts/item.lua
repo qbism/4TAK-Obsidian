@@ -1129,8 +1129,9 @@ function Item_pickups_for_class(LEVEL, CL)
       end
     end
 
-    local want_ammo   = total_hp * 0.5
-    local want_health = total_hp * 0.15
+    -- Respect the player's supply settings in the supplemental pass too.
+    local want_ammo   = total_hp * 0.5 * AMMO_FACTORS[OB_CONFIG.ammo] * PARAM.ammo_factor
+    local want_health = total_hp * 0.15 * HEALTH_FACTORS[OB_CONFIG.health] * PARAM.health_factor
 
     local function free_spot(R)
       for _,spot in ipairs(R.item_spots or {}) do

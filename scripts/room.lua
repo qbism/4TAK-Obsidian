@@ -264,8 +264,8 @@ function ROOM_CLASS.kill_it(R, LEVEL, SEEDS)
 end
 
 function ROOM_CLASS.try_collect_seed(R, S)
-  if not S.area then return end
-  if S.area.room ~= R then return end
+  local A = S:base_area()
+  if not A or A.room ~= R then return end
 
   S.room = R
 
@@ -1055,9 +1055,8 @@ function Room_detect_porches(LEVEL, R)
     for _, edge in pairs(HA.edge_loops[1]) do
       local N = edge.S:neighbor(edge.dir, nil, SEEDS)
 
-      if not (N and N.area) then return false end
-
-      local A2 = N.area
+      local A2 = N and N:base_area()
+      if not A2 then return false end
 
       if A2.mode == "scenic" then
         goto skip
@@ -1509,17 +1508,19 @@ function Room_make_windows(LEVEL, A1, A2, SEEDS)
   end
 
 
+  local window_z
+
   local function is_possible_at_seed(S, dir)
     if not S then return false end
     if S.tak4_crossing and S.tak4_crossing[dir] then return false end
 
-    if S.area ~= A1 then return false end
+    if S:area_at(window_z) ~= A1 then return false end
 
     local N = S:neighbor(dir, nil, SEEDS)
 
     if not N then return false end
 
-    if N.area ~= A2 then return false end
+    if N:area_at(window_z) ~= A2 then return false end
 
     -- already have edges here?
     if S.edge[dir] then return false end
@@ -1671,7 +1672,7 @@ function Room_make_windows(LEVEL, A1, A2, SEEDS)
           (A2.room and A2.room.force_windows) or
           rand.odds(prob)
       then
-        local E1, E2     = Edge_new_pair("window", "nothing", E.S, E.dir, E.long, LEVEL, SEEDS)
+        local E1, E2     = Edge_new_pair("window", "nothing", E.S, E.dir, E.long, LEVEL, SEEDS, z)
 
         E1.window_z      = z
         E1.window_group  = group
@@ -1715,6 +1716,7 @@ function Room_make_windows(LEVEL, A1, A2, SEEDS)
   if A1.border_type == "no_vista" or A2.border_type == "no_vista" then return end
 
   local z, height = calc_vertical_space(A1, A2)
+  window_z = z
 
   if height < 128 then return end
 

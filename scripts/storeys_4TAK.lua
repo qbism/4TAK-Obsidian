@@ -247,7 +247,7 @@ function V.build(LEVEL, SEEDS, plate, plan, material)
   local function wall_run(dir,line,a,b,z1,z2)
     if b<=a or z2<=z1 then return end
     table.insert(walls,{dir=dir,outside=line,u1=a,u2=b,z1=z1,z2=z2,
-      plain=true,material=material,key=dir..":"..line})
+      plain=true,material=material,key=table.concat({dir,line,z1,z2},":")})
   end
   local function wall(dir,line,a,b)
     local cuts = {}
@@ -327,34 +327,16 @@ function V.plan_bridges(LEVEL,SEEDS,selected)
         axis=="x" and ay1 or ax1, axis=="x" and ay2 or ax2
       local Bd1,Bd2,Bu1,Bu2 = axis=="x" and bx1 or by1, axis=="x" and bx2 or by2,
         axis=="x" and by1 or bx1, axis=="x" and by2 or bx2
-      if Ad2 > Bd1 then return nil end
+      -- A shared wall is not a bridge: require at least one deck cell.
+      if Ad2 >= Bd1 then return nil end
       local lo,hi = math.max(Au1,Bu1),math.min(Au2,Bu2)
       if hi-lo < 256 then return nil end
-      local u = lo + 128
       local Aexit,Bexit = axis=="x" and 6 or 8, axis=="x" and 4 or 2
+      if Aexit == A.plan.dir or Bexit == B.plan.dir then return end
       local function seed_at(d,uu)
         local x,y = axis=="x" and d or uu, axis=="x" and uu or d
         return Seed_from_coord(x,y,SEEDS)
       end
-      local boundary
-      local Sa,Sb = seed_at(Ad2-32,u),seed_at(Bd1+32,u)
-      if Ad2 == Bd1 and Sa and Sb and Sa.area==A.plan.A and Sb.area==B.plan.A then
-        boundary = Ad2
-      elseif Ad2 < Bd1 then
-        local d = Ad2
-        while d < Bd1 do
-          local S = seed_at(d+32,u)
-          if not S then break end
-          if S.area == B.plan.A then
-            boundary = axis=="x" and S.x1 or S.y1
-            break
-          elseif S.area ~= A.plan.A then
-            break
-          end
-          d = d + 128
-        end
-      end
-      if not boundary then return nil end
       local floorsA,floorsB = floor_count(A.plan),floor_count(B.plan)
       local zA,la_chosen,lb_chosen
       for la=floorsA-1,1,-1 do
@@ -369,6 +351,48 @@ function V.plan_bridges(LEVEL,SEEDS,selected)
         if zA then break end
       end
       if not zA then return nil end
+      -- Both lanes must cross the same host boundary exactly once.
+      -- Independent towers in one hall have no host wall to cut.
+      local shared = A.plan.A == B.plan.A
+      -- Include the arrival cells so an existing door cannot be erased.
+      local function corridor(u)
+        local boundary,cells = nil,{}
+        for _,off in ipairs({-64,64}) do
+          local previous,split
+          for d=Ad2-64,Bd1+64,128 do
+            local S = seed_at(d,u+off)
+            if not S or S.diagonal or S.top or S.is_dead or S.must_walk or
+               S.tak4_route_open or S:z_span_count()>0 then return end
+            local area = S:area_at(zA)
+            if not area or (S.ceil_h or area.ceil_h or 0)<zA+144 then return end
+            if not shared and area==B.plan.A and not split then split=d-64 end
+            if area~=(split and B.plan.A or A.plan.A) then return end
+            if previous and (previous.edge[Aexit] or S.edge[Bexit]) then return end
+            previous = S
+            if d>Ad2 and d<Bd1 then
+              local C = S.chunk
+              if C and (C.kind~="floor" or C.is_bossy or
+                 (C.content and C.content~="NOTHING") or
+                 (C.ceil_above and C.ceil_above.content and C.ceil_above.content~="NOTHING")) then return end
+              for _,E in pairs(S.edge) do if E.conn then return end end
+              table.insert(cells,S)
+            end
+          end
+          if not shared and (not split or split<Ad2 or split>Bd1 or (boundary and split~=boundary)) then return end
+          boundary=split
+        end
+        return boundary,cells
+      end
+      local u,boundary,cells
+      for center=lo+128,hi-128,128 do
+        -- Avoid a room divider at the mouth of the bridge.
+        if (Au2-Au1==256 or center~=(Au1+Au2)/2) and
+           (Bu2-Bu1==256 or center~=(Bu1+Bu2)/2) then
+          boundary,cells = corridor(center)
+          if cells then u=center ; break end
+        end
+      end
+      if not cells then return end
       local acell = seed_at(Ad2-32,u)
       local bcell = seed_at(Bd1+32,u)
       if not (acell and bcell) then return nil end
@@ -383,7 +407,7 @@ function V.plan_bridges(LEVEL,SEEDS,selected)
       B.plan.openings[lb_chosen] = B.plan.openings[lb_chosen] or {}
       table.insert(B.plan.openings[lb_chosen],{dir=Bexit,line=Bline,u1=u-96,u2=u+96})
       return {
-        axis=axis, d1=Ad2, d2=Bd1, boundary=boundary, u=u,
+        kind="bridge", axis=axis, d1=Ad2, d2=Bd1, boundary=boundary, u=u, cells=cells,
         z=zA, from_level=la_chosen, to_level=lb_chosen,
         from_plan=A.plan, to_plan=B.plan,
         from_host=A.plan.A.room, to_host=B.plan.A.room,
@@ -412,6 +436,7 @@ function V.plan_bridges(LEVEL,SEEDS,selected)
         if not used[B] then
           local b = try_pair(A,B)
           if b then
+            table.insert(out,b)
             used[A],used[B] = true,true
             break
           end
@@ -426,9 +451,9 @@ function V.build_bridges(LEVEL,SEEDS,bridges)
   if not bridges or #bridges == 0 then return end
   local graph = assert(LEVEL.storeys)
   graph.bridges = graph.bridges or {}
-  local function find_tower(host)
+  local function find_tower(plan)
     for _,tower in ipairs(graph.towers) do
-      if tower.host_name == host.name then return tower end
+      if tower.plan == plan then return tower end
     end
   end
   local function room_for(tower,z,cell)
@@ -441,26 +466,34 @@ function V.build_bridges(LEVEL,SEEDS,bridges)
     end
   end
   for _,b in ipairs(bridges) do
-    local from_tower,to_tower = find_tower(b.from_host),find_tower(b.to_host)
+    local from_tower,to_tower = find_tower(b.from_plan),find_tower(b.to_plan)
     local from_room = from_tower and room_for(from_tower,b.z,b.from_cell)
     local to_room = to_tower and room_for(to_tower,b.z,b.to_cell)
-    if from_room and to_room then
+    assert(from_room and to_room,"planned tower bridge missing its landing")
+    do
       b.id = #graph.bridges+1
       b.from,b.to = from_room,to_room
       table.insert(graph.bridges,b)
       table.insert(graph.links,b)
       local axis,u,z,bd = b.axis,b.u,b.z,b.boundary
+      for _,S in ipairs(b.cells) do
+        S.must_walk=true
+        S:add_z_span({kind="bridge",owner=b,z1=z-V.slab,z2=z+144,
+                      floor_h=z,area=S:base_area(),name="tower bridge"})
+      end
       local function seed_at(d,uu)
         local x,y = axis=="x" and d or uu, axis=="x" and uu or d
         return Seed_from_coord(x,y,SEEDS)
       end
-      for _,off in ipairs({-64,64}) do
-        local Sa,Sb = seed_at(bd-32,u+off),seed_at(bd+32,u+off)
-        if Sa and Sb then
-          Sa.tak4_crossing = Sa.tak4_crossing or {}
-          Sb.tak4_crossing = Sb.tak4_crossing or {}
-          Sa.tak4_crossing[b.from_exit] = true
-          Sb.tak4_crossing[b.to_exit] = true
+      if bd then
+        for _,off in ipairs({-64,64}) do
+          local Sa,Sb = seed_at(bd-32,u+off),seed_at(bd+32,u+off)
+          if Sa and Sb then
+            Sa.tak4_crossing = Sa.tak4_crossing or {}
+            Sb.tak4_crossing = Sb.tak4_crossing or {}
+            Sa.tak4_crossing[b.from_exit] = true
+            Sb.tak4_crossing[b.to_exit] = true
+          end
         end
       end
       local A = b.areaA
@@ -480,19 +513,21 @@ function V.build_bridges(LEVEL,SEEDS,bridges)
       box(b.d1,b.d2,u-112,u+112,z+144,z+160,wall,ceil,ceil)
       box(b.d1,b.d2,u-112,u-96,z,z+144,wall,wall,wall)
       box(b.d1,b.d2,u+96,u+112,z,z+144,wall,wall,wall)
-      local base_lo = math.min(b.areaA.floor_h,b.areaB.floor_h)
-      local roof_hi = math.max(b.areaA.ceil_h,b.areaB.ceil_h)
-      box(bd-8,bd+8,u-128,u+128,base_lo,z-48,wall,ceil,wall)
-      box(bd-8,bd+8,u-128,u+128,z+160,roof_hi,wall,ceil,wall)
-      box(bd-8,bd+8,u-128,u-112,z,z+144,wall,wall,wall)
-      box(bd-8,bd+8,u+112,u+128,z,z+144,wall,wall,wall)
+      if bd then
+        local base_lo = math.min(b.areaA.floor_h,b.areaB.floor_h)
+        local roof_hi = math.max(b.areaA.ceil_h,b.areaB.ceil_h)
+        box(bd-8,bd+8,u-128,u+128,base_lo,z-48,wall,ceil,wall)
+        box(bd-8,bd+8,u-128,u+128,z+160,roof_hi,wall,ceil,wall)
+        box(bd-8,bd+8,u-128,u-112,z-48,z+160,wall,wall,wall)
+        box(bd-8,bd+8,u+112,u+128,z-48,z+160,wall,wall,wall)
+      end
       b.path = {}
-      for d=b.d1,b.d2,128 do
+      -- Sample deck centres; a probe exactly on a slab seam can miss
+      -- both solids. The nearest storey nodes provide the landing links.
+      for d=b.d1+64,b.d2-64,128 do
         local x,y = axis=="x" and d or u, axis=="x" and u or d
         table.insert(b.path,{x=x,y=y,z=z})
       end
-      local xe,ye = axis=="x" and b.d2 or u, axis=="x" and u or b.d2
-      table.insert(b.path,{x=xe,y=ye,z=z})
       local function endpoint(d,uu)
         if axis=="x" then return d,uu end
         return uu,d

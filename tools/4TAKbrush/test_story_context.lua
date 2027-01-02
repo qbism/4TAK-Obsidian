@@ -669,9 +669,14 @@ do
       "expected two exposed story windows and one door frame")
     for _, p in ipairs(win_picks) do
       assert(p.reqs.where == "edge" and p.reqs.seed_w == 1)
+      assert(p.reqs.seed_h == nil,
+        "square story windows must keep edge-only requests")
       assert(p.reqs.group == "square", "theme window group must be respected")
       assert(p.reqs.height == 144)
     end
+    assert(type(TAK4_STORY_CONTEXT.plan_shell(level, ctx, shell)) == "table")
+    assert(#(shell._story_plan.diagonal_walls or {}) == 0,
+      "square story cells must not emit diagonal wall pieces")
     assert(arch_picks[1].reqs.where == "edge"
       and arch_picks[1].reqs.seed_w == 2)
 
@@ -1425,6 +1430,550 @@ do
     if saved_deep then table.deep_copy = saved_deep else table.deep_copy = nil end
     if saved_tostr then table.tostr = saved_tostr else table.tostr = nil end
     Fab_determine_bbox = saved_determine
+  end
+
+  -- 8. Stage B diagonal story-cell gap: diagonal halves expose only their two
+  -- cardinal outer borders plus the diagonal split side (explicit context
+  -- lookup, no global SEEDS); exposed split sides select shared diagonal
+  -- window prefabs and emit 45-degree strip/jamb/lintel geometry while sealed
+  -- splits/internal edges stay opaque. Both diagonal directions/halves and
+  -- square-cell behavior are covered.
+  do
+    local saved_geometry = TAK4_GEOMETRY
+    local saved_trans = Trans
+    local saved_prefabs = rawget(_G, "PREFABS")
+    local saved_fab_pick = rawget(_G, "Fab_pick")
+    local saved_fabricate = rawget(_G, "Fabricate")
+    local saved_printf = type(gui) == "table" and gui.printf or nil
+    local saved_w, saved_h = SEED_W, SEED_H
+
+    local function split_grid_case(diag_bottom, top_half)
+      -- 3x3 grid, center seed split; all neighbours sealed low indoor so
+      -- only the chosen exposed split side can drive a window.
+      local grid = make_grid(3, 3)
+      local sealed = make_area("floor", { floor_h = 0, ceil_h = 256 })
+      local void = make_area("void", { ceil_h = 0 })
+      local yard = make_area("floor", { is_outdoor = true, ceil_h = 256 })
+      for sx = 1, 3 do
+        for sy = 1, 3 do grid[sx][sy]:set_base_area(sealed) end
+      end
+      local S = grid[2][2]
+      local T = make_seed(2, 2)
+      S.diagonal, T.diagonal = diag_bottom, 10 - diag_bottom
+      S.top, T.bottom = T, S
+      S:calc_mid_point() ; T:calc_mid_point()
+      local cell_seed = top_half and T or S
+      local sibling = top_half and S or T
+      sibling:set_base_area(void)
+      local host_area = make_area("floor", { floor_h = 0, ceil_h = 640 })
+      local host = {
+        id = 1, name = "ROOM_1", areas = { host_area },
+        theme = { walls = { "wallx" }, window_groups = { square = 100 } },
+        main_tex = "wallx",
+      }
+      host_area.room = host
+      host_area.zone = { window_group = "square" }
+      local R = {
+        id = 7, name = "STOREY_ROOM_7", is_story_room = true,
+        story_index = 1, ground_datum = 0, floor_h = 192, ceil_h = 336,
+        cells = {}, story_chunks = { floor = {}, ceil = {}, liquid = {} },
+        story_edges = { floor = {}, ceil = {} },
+        theme = host.theme, zone = host.zone,
+      }
+      local cell = add_story_cell(R, cell_seed, host_area, 192, 336)
+      local level = {
+        id = 90 + diag_bottom + (top_half and 100 or 0),
+        rooms = { host }, areas = { host_area }, ids = {},
+        tak4_seeds = grid, tak4_seed_w = 3, tak4_seed_h = 3,
+      }
+      local mats = { wall = "wallx", floor = "floorx", ceil = "ceilx" }
+      local slab = {
+        x1 = 128, y1 = 128, x2 = 256, y2 = 256, z1 = 144, z2 = 192,
+        wall = "wallx", floor = "floorx", ceil = "ceilx",
+      }
+      local roof = {
+        x1 = 128, y1 = 128, x2 = 256, y2 = 256, z1 = 336, z2 = 384,
+        wall = "wallx", floor = "floorx", ceil = "ceilx",
+      }
+      local shell = {
+        walls = {}, slab = slab, materials = mats, openings = {},
+        doors = {}, stair_cuts = {}, cells = { cell },
+      }
+      -- make_grid helper sets globals; clear them so all story lookups must
+      -- use the explicit context/grid under test.
+      _G.SEED_W, _G.SEED_H = nil, nil
+      return {
+        grid = grid, sealed = sealed, void = void, yard = yard,
+        S = S, T = T, host_area = host_area, host = host, R = R,
+        cell = cell, cell_seed = cell_seed, level = level, mats = mats,
+        slab = slab, roof = roof, shell = shell,
+      }
+    end
+
+    -- 8a. Exposure: cardinal outer borders vs committed split/neighbour rules.
+    do
+      local c = split_grid_case(1, false)
+      local R = c.R
+      local ctx = TAK4_STORY_CONTEXT.for_room(c.level, R, {
+        grid = c.grid, grid_w = 3, grid_h = 3,
+        materials = c.mats, host_area = c.host_area,
+      })
+      TAK4_STORY_CONTEXT.populate(c.level, R, {
+        grid = c.grid, grid_w = 3, grid_h = 3, materials = c.mats,
+        host_area = c.host_area, walls = {}, openings = {}, doors = {},
+        slab_slot = c.slab, roof_slot = c.roof, shell = c.shell,
+        primary = true,
+      })
+      TAK4_STORY_CONTEXT.refresh_exposure(c.level, R, ctx)
+      -- Only the split dir 9 is exposed (sibling top half is void). The two
+      -- invalid cardinals (east/south) are never reported even though their
+      -- grid neighbours are cells; the two valid borders are sealed.
+      assert(R.exposure.cell_dirs[c.cell][9] == "open")
+      assert(R.exposure.cell_dirs[c.cell][6] == nil)
+      assert(R.exposure.cell_dirs[c.cell][8] == nil)
+      assert(R.exposure.cell_dirs[c.cell][2] == nil)
+      assert(R.exposure.cell_dirs[c.cell][4] == nil)
+      assert(R.exposure.dirs[9] == "open" and R.exposure.has_open)
+      assert(TAK4_ROOMS.window_eligible(c.level, R, 9) == true)
+      assert(TAK4_STORY_CONTEXT.edge_window_eligible(ctx, c.cell, 9) == true)
+      assert(TAK4_STORY_CONTEXT.edge_exposure_kind(ctx, c.cell, 9) == "open")
+      -- Story edge descriptors carry geometry for both valid cardinals and
+      -- the diagonal split, and none for the invalid cardinal sides.
+      assert(R.story_edges.floor[6] == nil and R.story_edges.floor[8] == nil)
+      assert(R.story_edges.floor[2][128] and R.story_edges.floor[4][128])
+      local dbucket = R.story_edges.floor[9][384]
+      assert(dbucket and dbucket.diagonal == true)
+      assert(dbucket.dir == 9 and dbucket.length > 180)
+      local drun = dbucket.runs[1]
+      assert(drun.diagonal == true and drun.x1 == 128 and drun.y1 == 256
+        and drun.x2 == 256 and drun.y2 == 128)
+      assert(R.story_edges.ceil[9][384]
+        and R.story_edges.ceil[9][384].diagonal == true)
+
+      -- Open/yard classification for the two valid cardinal outer borders.
+      c.grid[2][1]:set_base_area(c.void)
+      c.grid[1][2]:set_base_area(c.yard)
+      TAK4_STORY_CONTEXT.refresh_exposure(c.level, R, ctx)
+      assert(R.exposure.cell_dirs[c.cell][2] == "open")
+      assert(R.exposure.cell_dirs[c.cell][4] == "yard")
+      assert(R.exposure.cell_dirs[c.cell][9] == "open")
+      assert(R.exposure.dirs[2] == "open" and R.exposure.dirs[4] == "yard")
+
+      -- Sealed split sibling closes the diagonal edge again.
+      c.T:set_base_area(c.sealed)
+      TAK4_STORY_CONTEXT.refresh_exposure(c.level, R, ctx)
+      assert(R.exposure.cell_dirs[c.cell][9] == nil)
+      assert(R.exposure.dirs[9] == nil)
+      c.T:set_base_area(c.void)
+
+      -- Map edge still reports sky only on the two cardinal outer borders
+      -- of a diagonal half; a sealed split side stays opaque.
+      local edge_grid = make_grid(1, 1)
+      _G.SEED_W, _G.SEED_H = nil, nil
+      local edge_base = make_area("floor", { floor_h = 0, ceil_h = 256 })
+      local edge_sealed = make_area("floor", { floor_h = 0, ceil_h = 256 })
+      local ES = edge_grid[1][1]
+      local ET = make_seed(1, 1)
+      ES.diagonal, ET.diagonal = 1, 9
+      ES.top, ET.bottom = ET, ES
+      ES:calc_mid_point() ; ET:calc_mid_point()
+      ES:set_base_area(edge_base)
+      ET:set_base_area(edge_sealed)
+      local ER = {
+        id = 71, name = "STOREY_ROOM_DIAG_EDGE", is_story_room = true,
+        story_index = 1, ground_datum = 0, floor_h = 192, ceil_h = 336,
+        cells = {}, story_chunks = { floor = {}, ceil = {}, liquid = {} },
+        story_edges = { floor = {}, ceil = {} },
+      }
+      local ecell = add_story_cell(ER, ES, edge_base, 192, 336)
+      local elevel = {
+        rooms = {}, areas = { edge_base }, ids = {},
+        tak4_seeds = edge_grid, tak4_seed_w = 1, tak4_seed_h = 1,
+      }
+      TAK4_STORY_CONTEXT.refresh_exposure(elevel, ER,
+        TAK4_STORY_CONTEXT.for_room(elevel, ER, { grid = edge_grid }))
+      local ecount = 0
+      for _ in pairs(ER.exposure.cell_dirs[ecell]) do ecount = ecount + 1 end
+      assert(ER.exposure.cell_dirs[ecell][2] == "sky"
+        and ER.exposure.cell_dirs[ecell][4] == "sky")
+      assert(ER.exposure.cell_dirs[ecell][9] == nil)
+      assert(ecount == 2, "diagonal half must expose only its two outers")
+
+      -- Top half diagonal (diag 9) exposes its two outers (6/8) and its
+      -- split side (1) via sibling lookup.
+      local top_grid = make_grid(1, 1)
+      _G.SEED_W, _G.SEED_H = nil, nil
+      local TS = top_grid[1][1]
+      local TT = make_seed(1, 1)
+      TS.diagonal, TT.diagonal = 3, 7
+      TS.top, TT.bottom = TT, TS
+      TS:calc_mid_point() ; TT:calc_mid_point()
+      TS:set_base_area(make_area("void", { ceil_h = 0 }))
+      TT:set_base_area(edge_sealed)
+      local TR = {
+        id = 72, name = "STOREY_ROOM_DIAG_TOP", is_story_room = true,
+        story_index = 1, ground_datum = 0, floor_h = 192, ceil_h = 336,
+        cells = {}, story_chunks = { floor = {}, ceil = {}, liquid = {} },
+        story_edges = { floor = {}, ceil = {} },
+      }
+      local tcell = add_story_cell(TR, TT, edge_sealed, 192, 336)
+      local tlevel = {
+        rooms = {}, areas = { edge_sealed }, ids = {},
+        tak4_seeds = top_grid, tak4_seed_w = 1, tak4_seed_h = 1,
+      }
+      TAK4_STORY_CONTEXT.refresh_exposure(tlevel, TR,
+        TAK4_STORY_CONTEXT.for_room(tlevel, TR, { grid = top_grid }))
+      assert(TR.exposure.cell_dirs[tcell][3] == "open",
+        "top half split side resolves bottom sibling")
+      assert(TR.exposure.cell_dirs[tcell][4] == "sky"
+        and TR.exposure.cell_dirs[tcell][8] == "sky")
+      assert(TR.exposure.cell_dirs[tcell][2] == nil
+        and TR.exposure.cell_dirs[tcell][6] == nil)
+    end
+
+    local edge_def = {
+      name = "Test_Window_Edge", file = "window/edge.map", kind = "window",
+      where = "edge", seed_w = 1, deep = 16, over = 16, bound_z2 = 128,
+      group = "any", use_prob = 100, prob = 100,
+    }
+    local diag_def = {
+      name = "Test_Window_Diagonal", file = "window/diag.map",
+      kind = "window", where = "diagonal", seed_w = 1, seed_h = 1,
+      deep = 16, over = 16, bound_z2 = 128, group = "any",
+      use_prob = 100, prob = 100,
+    }
+    PREFABS = { Test_Window_Edge = edge_def, Test_Window_Diagonal = diag_def }
+    local picks, fabricated, slabs, wall_calls = {}, {}, {}, {}
+    Fab_pick = function(L, reqs, allow_none)
+      picks[#picks + 1] = { reqs = reqs, allow_none = allow_none }
+      if reqs.kind == "window" then
+        if reqs.where == "diagonal" then return diag_def end
+        if reqs.where == "edge" then return edge_def end
+      end
+      return nil
+    end
+    Fabricate = function(L, room, def, T, skins)
+      fabricated[#fabricated + 1] = {
+        room = room, def = def, T = T, skin = skins and skins[1],
+      }
+    end
+    TAK4_GEOMETRY = {
+      slab = function(L, T, w, f, c)
+        slabs[#slabs + 1] = { T = T, w = w, f = f, c = c }
+      end,
+      build_walls = function(L, area, list)
+        wall_calls[#wall_calls + 1] = { area = area, walls = list }
+      end,
+    }
+    Trans = {
+      box_transform = function(x1, y1, x2, y2, z, dir)
+        return { x1 = x1, y1 = y1, x2 = x2, y2 = y2, z = z, dir = dir }
+      end,
+    }
+    _G.SEEDS, _G.SEED_W, _G.SEED_H = nil, nil, nil
+
+    local function reset_captures()
+      picks, fabricated, slabs, wall_calls = {}, {}, {}, {}
+    end
+    local function apply_t(T, lx, ly)
+      local rad = (T.rotate or 0) * math.pi / 180
+      local c, s = math.cos(rad), math.sin(rad)
+      return T.add_x + lx * c - ly * s, T.add_y + lx * s + ly * c
+    end
+    local function approx(a, b, eps)
+      eps = eps or 0.02
+      return math.abs(a - b) <= eps
+    end
+
+    -- 8b. All four diagonal half orientations: exposed split selects shared
+    -- diagonal prefab, 45-degree transform faces the half interior, and wall
+    -- cuts leave 8-unit jambs plus a lintel on taller stories.
+    local cases = {
+      { diag = 1, top = false, split = 9, angle = 135,
+        nx = -1, ny = -1, ax = 256, ay = 128, bx = 128, by = 256,
+        name = "bottom diag1" },
+      { diag = 3, top = false, split = 7, angle = -135,
+        nx = 1, ny = -1, ax = 256, ay = 256, bx = 128, by = 128,
+        name = "bottom diag3" },
+      { diag = 3, top = true, split = 3, angle = 45,
+        nx = -1, ny = 1, ax = 128, ay = 128, bx = 256, by = 256,
+        name = "top diag7" },
+      { diag = 1, top = true, split = 1, angle = -45,
+        nx = 1, ny = 1, ax = 128, ay = 256, bx = 256, by = 128,
+        name = "top diag9" },
+    }
+    for _, case in ipairs(cases) do
+      reset_captures()
+      local c = split_grid_case(case.diag, case.top)
+      local R = c.R
+      local ctx = TAK4_STORY_CONTEXT.for_room(c.level, R, {
+        grid = c.grid, grid_w = 3, grid_h = 3,
+        materials = c.mats, host_area = c.host_area,
+      })
+      TAK4_STORY_CONTEXT.populate(c.level, R, {
+        grid = c.grid, grid_w = 3, grid_h = 3, materials = c.mats,
+        host_area = c.host_area, walls = {}, openings = {}, doors = {},
+        slab_slot = c.slab, roof_slot = c.roof, shell = c.shell,
+        primary = true,
+      })
+      TAK4_STORY_CONTEXT.refresh_exposure(c.level, R, ctx)
+      assert(R.exposure.cell_dirs[c.cell][case.split] == "open",
+        case.name .. ": exposed split side")
+      local only = 0
+      for _ in pairs(R.exposure.cell_dirs[c.cell]) do only = only + 1 end
+      assert(only == 1, case.name .. ": only split side open")
+
+      TAK4_STORY_CONTEXT.render_chunk(c.level, R.story_chunks.floor[1], ctx)
+      local plan = assert(c.shell._story_plan)
+      local win_picks = {}
+      for _, p in ipairs(picks) do
+        if p.reqs.kind == "window" then win_picks[#win_picks + 1] = p end
+      end
+      assert(#win_picks == 1, case.name .. ": one diagonal window pick")
+      assert(win_picks[1].reqs.where == "diagonal"
+        and win_picks[1].reqs.seed_w == 1
+        and win_picks[1].reqs.seed_h == 1
+        and win_picks[1].reqs.group == "square"
+        and win_picks[1].reqs.height == 144,
+        case.name .. ": diagonal Fab_pick request")
+      assert(#plan.windows == 1 and plan.windows[1].diagonal == true
+        and plan.windows[1].dir == case.split)
+      assert(plan.cut_walls and #plan.cut_walls >= 2,
+        case.name .. ": synthesized cardinal outer walls published")
+
+      local win_fab
+      for _, f in ipairs(fabricated) do
+        assert(f.room == R)
+        assert(f.def == diag_def, case.name .. ": diagonal prefab selected")
+        assert(f.skin and f.skin.wall == "wallx"
+          and f.skin.floor == "floorx" and f.skin.ceil == "ceilx"
+          and f.skin.trim == "tak4_base_trim",
+          case.name .. ": diagonal window story skin")
+        win_fab = f
+      end
+      assert(win_fab, case.name .. ": diagonal window fabricated")
+      local T = win_fab.T
+      local L = 128 * math.sqrt(2)
+      assert(T.diagonal == true and T.add_z == 192)
+      assert(approx(T.rotate, case.angle, 0.001),
+        case.name .. ": 45-degree orientation")
+      assert(approx(T.fitted_x, L - 16, 0.05),
+        case.name .. ": window width fits chord minus jambs")
+      assert(approx(T.fitted_y, 32, 0.01),
+        case.name .. ": window depth 32 around centerline")
+      -- Local center must sit at the cell center on the diagonal chord and
+      -- local +Y must face into the story half.
+      local cx, cy = apply_t(T, T.fitted_x / 2, T.fitted_y / 2)
+      assert(approx(cx, 192, 0.05) and approx(cy, 192, 0.05),
+        case.name .. ": diagonal window centered on chord midpoint")
+      local rad = T.rotate * math.pi / 180
+      local ux, uy = -math.sin(rad), math.cos(rad)
+      assert((ux * case.nx + uy * case.ny) > 0.99,
+        case.name .. ": prefab front faces story interior")
+      -- Endpoints of the transformed strip centerline sit 8 units in from
+      -- the diagonal chord corners, matching the cut interval [8, L-8].
+      local ex1, ey1 = apply_t(T, 0, T.fitted_y / 2)
+      local ex2, ey2 = apply_t(T, T.fitted_x, T.fitted_y / 2)
+      local ux, uy = (case.bx - case.ax) / L, (case.by - case.ay) / L
+      assert(approx(ex1, case.ax + ux * 8, 0.05)
+        and approx(ey1, case.ay + uy * 8, 0.05),
+        case.name .. ": transformed strip starts at chord inset")
+      assert(approx(ex2, case.bx - ux * 8, 0.05)
+        and approx(ey2, case.by - uy * 8, 0.05),
+        case.name .. ": transformed strip ends at chord inset")
+
+      -- Wall cut geometry: two 8-unit jambs at the chord ends, rotated 45
+      -- degrees via shared slab path.
+      local diag_slabs = {}
+      for _, s in ipairs(slabs) do
+        if s.T and s.T.diagonal_wall then diag_slabs[#diag_slabs + 1] = s end
+      end
+      assert(#diag_slabs == 2, case.name .. ": two diagonal jamb pieces")
+      local total = 0
+      for _, s in ipairs(diag_slabs) do
+        assert(approx(s.T.rotate, case.angle, 0.001))
+        assert(approx(s.T.fitted_z, 144, 0.01) and s.T.add_z == 192)
+        assert(approx(s.T.fitted_y, 16, 0.01))
+        assert(s.w == "wallx")
+        total = total + s.T.fitted_x
+      end
+      assert(approx(total, 16, 0.05), case.name .. ": jambs total 16")
+      local ends = {}
+      for _, piece in ipairs(plan.diagonal_walls) do
+        ends[#ends + 1] = { piece.u1, piece.u2 }
+      end
+      assert(#ends == 2
+        and approx(ends[1][1], 0, 0.01) and approx(ends[1][2], 8, 0.01)
+        and approx(ends[2][1], L - 8, 0.01)
+        and approx(ends[2][2], L, 0.01),
+        case.name .. ": diagonal jambs cover chord ends")
+    end
+
+    -- 8c. Taller stories keep a diagonal lintel above the 144-clear window.
+    do
+      reset_captures()
+      local c = split_grid_case(1, false)
+      local R = c.R
+      R.ceil_h = 400
+      c.cell.ceil_h = 400
+      local ctx = TAK4_STORY_CONTEXT.for_room(c.level, R, {
+        grid = c.grid, grid_w = 3, grid_h = 3,
+        materials = c.mats, host_area = c.host_area,
+      })
+      TAK4_STORY_CONTEXT.populate(c.level, R, {
+        grid = c.grid, grid_w = 3, grid_h = 3, materials = c.mats,
+        host_area = c.host_area, walls = {}, openings = {}, doors = {},
+        slab_slot = c.slab, roof_slot = c.roof, shell = c.shell,
+        primary = true,
+      })
+      TAK4_STORY_CONTEXT.refresh_exposure(c.level, R, ctx)
+      TAK4_STORY_CONTEXT.render_chunk(c.level, R.story_chunks.floor[1], ctx)
+      local plan = assert(c.shell._story_plan)
+      assert(#plan.windows == 1 and plan.windows[1].diagonal == true)
+      assert(plan.windows[1].ceil_h == 400)
+      -- Window request height carries the taller story headroom.
+      local win_req
+      for _, p in ipairs(picks) do
+        if p.reqs.kind == "window" then win_req = p.reqs end
+      end
+      assert(win_req and win_req.where == "diagonal"
+        and win_req.height == 208,
+        "diagonal window request must carry 144+ story height")
+      local jambs, lintels = 0, 0
+      local L = 128 * math.sqrt(2)
+      for _, piece in ipairs(plan.diagonal_walls) do
+        if piece.z1 == 192 and piece.z2 == 400 then
+          jambs = jambs + 1
+        elseif piece.z1 == 192 + 144 and piece.z2 == 400 then
+          lintels = lintels + 1
+          assert(piece.u1 > 7 and piece.u2 < L - 7,
+            "lintel spans the window cut interval")
+        end
+      end
+      assert(jambs == 2 and lintels == 1,
+        "tall diagonal story needs two jambs and one lintel")
+    end
+
+    -- 8d. Diagonal openings/doors/stair cuts keep the opening opaque.
+    for _, field in ipairs({ "openings", "doors", "stair_cuts" }) do
+      reset_captures()
+      local c = split_grid_case(1, false)
+      local R = c.R
+      c.shell[field] = {
+        { dir = 9, line = 384, u1 = 80, u2 = 120, center = 100, width = 40 },
+      }
+      local ctx = TAK4_STORY_CONTEXT.for_room(c.level, R, {
+        grid = c.grid, grid_w = 3, grid_h = 3,
+        materials = c.mats, host_area = c.host_area,
+      })
+      TAK4_STORY_CONTEXT.populate(c.level, R, {
+        grid = c.grid, grid_w = 3, grid_h = 3, materials = c.mats,
+        host_area = c.host_area, walls = {}, openings = {},
+        doors = {}, shell = c.shell, primary = true,
+      })
+      TAK4_STORY_CONTEXT.refresh_exposure(c.level, R, ctx)
+      local plan = TAK4_STORY_CONTEXT.plan_shell(c.level, ctx, c.shell)
+      assert(#plan.windows == 0,
+        "diagonal " .. field .. " must block the window candidate")
+      assert(#plan.diagonal_walls == 1
+        and approx(plan.diagonal_walls[1].z1, 192, 0.01)
+        and approx(plan.diagonal_walls[1].z2, 336, 0.01),
+        "blocked diagonal edge keeps its full-height wall sealed")
+    end
+
+    -- 8e. Explicit diagonal wall descriptors are populated on story_edges,
+    -- cut for the window and kept out of the cardinal build_walls list.
+    do
+      reset_captures()
+      local c = split_grid_case(1, false)
+      local R = c.R
+      R.ceil_h = 400
+      c.cell.ceil_h = 400
+      c.shell.walls = {
+        { dir = 9, diagonal = true, x1 = 128, y1 = 256, x2 = 256, y2 = 128,
+          z1 = 192, z2 = 400, material = "wallx2", plain = true,
+          room = R, key = "diagwall" },
+      }
+      local ctx = TAK4_STORY_CONTEXT.for_room(c.level, R, {
+        grid = c.grid, grid_w = 3, grid_h = 3,
+        materials = c.mats, host_area = c.host_area,
+      })
+      TAK4_STORY_CONTEXT.populate(c.level, R, {
+        grid = c.grid, grid_w = 3, grid_h = 3, materials = c.mats,
+        host_area = c.host_area, walls = c.shell.walls, openings = {},
+        doors = {}, slab_slot = c.slab, roof_slot = c.roof, shell = c.shell,
+        primary = true,
+      })
+      local db = R.story_edges.floor[9][384]
+      assert(db and db.diagonal == true and #db.runs >= 2)
+      local saw_wall = false
+      for _, run in ipairs(db.runs) do
+        if run.kind == "wall" and run.material == "wallx2" then saw_wall = true end
+      end
+      assert(saw_wall, "explicit diagonal wall run attached to story edge")
+      TAK4_STORY_CONTEXT.refresh_exposure(c.level, R, ctx)
+      TAK4_STORY_CONTEXT.render_chunk(c.level, R.story_chunks.floor[1], ctx)
+      local plan = assert(c.shell._story_plan)
+      assert(#plan.windows == 1 and plan.windows[1].diagonal == true)
+      local lintels = 0
+      for _, piece in ipairs(plan.diagonal_walls) do
+        assert(piece.material == "wallx2")
+        if piece.z1 > 192 then lintels = lintels + 1 end
+      end
+      assert(#plan.diagonal_walls == 3 and lintels == 1)
+      for _, w in ipairs(plan.cut_walls) do
+        assert(not w.diagonal and not (w.dir == 9),
+          "diagonal runs must not reach cardinal build_walls")
+      end
+      assert(TAK4_STORY_CONTEXT.diagonal_wall_transform(
+        plan.diagonal_walls[1]) ~= nil)
+    end
+
+    -- 8f. Exposed cardinal outer border of a diagonal half also gets the
+    -- normal shared edge window path (not the diagonal prefab).
+    do
+      reset_captures()
+      local c = split_grid_case(1, false)
+      c.T:set_base_area(c.sealed) -- close split side
+      c.grid[2][1]:set_base_area(c.void) -- open north outer border
+      local R = c.R
+      local ctx = TAK4_STORY_CONTEXT.for_room(c.level, R, {
+        grid = c.grid, grid_w = 3, grid_h = 3,
+        materials = c.mats, host_area = c.host_area,
+      })
+      TAK4_STORY_CONTEXT.populate(c.level, R, {
+        grid = c.grid, grid_w = 3, grid_h = 3, materials = c.mats,
+        host_area = c.host_area, walls = {}, openings = {}, doors = {},
+        slab_slot = c.slab, roof_slot = c.roof, shell = c.shell,
+        primary = true,
+      })
+      TAK4_STORY_CONTEXT.refresh_exposure(c.level, R, ctx)
+      TAK4_STORY_CONTEXT.render_chunk(c.level, R.story_chunks.floor[1], ctx)
+      local plan = assert(c.shell._story_plan)
+      assert(#plan.windows == 1 and plan.windows[1].diagonal ~= true
+        and plan.windows[1].dir == 2)
+      local win_req
+      for _, p in ipairs(picks) do
+        if p.reqs.kind == "window" then win_req = p.reqs end
+      end
+      assert(win_req and win_req.where == "edge"
+        and win_req.seed_h == nil,
+        "cardinal outer border uses normal edge prefab request")
+      assert(#plan.diagonal_walls == 1
+        and plan.diagonal_walls[1].u1 == 0
+        and approx(plan.diagonal_walls[1].u2, 128 * math.sqrt(2), 0.05),
+        "unexposed split side remains a sealed diagonal wall")
+    end
+
+    assert(_G.SEEDS == nil and _G.SEED_W == nil and _G.SEED_H == nil,
+      "diagonal story path must not read global SEEDS/SEED_W/SEED_H")
+    _G.SEED_W, _G.SEED_H = saved_w, saved_h
+    TAK4_GEOMETRY = saved_geometry
+    Trans = saved_trans
+    PREFABS = saved_prefabs
+    Fab_pick = saved_fab_pick
+    Fabricate = saved_fabricate
+    if type(gui) == "table" then gui.printf = saved_printf end
   end
 
   _G.SEEDS = saved_seeds

@@ -42,7 +42,7 @@ doc before editing.
 | `scripts/quest.lua`, `monster.lua`, `item.lua`, `arc_4TAK.lua`, `ambience_4TAK.lua` | Quests/reachability/layout metrics, encounter and pickup placement, encounter arc/interest, ambience. |
 | `scripts/level.lua` | Level lifecycle, `Level_build_it` stage order, retries, balance report. |
 | `scripts/geometry_4TAK.lua`, `prefab_4TAK.lua`, `prefab.lua` | Brush/geometry helpers and prefab definitions/selection. |
-| `scripts/story_context_4TAK.lua` | Stage B1/B2 story-local renderer/prefab context (`TAK4_STORY_CONTEXT`, `TAK4_ROOMS.render_context`), story chunk/edge population, shared shell wall/trim rendering, exposed-edge window prefabs and 192-wide story door prefabs (`kind="door"` frames + `func_door` leaf entities via `Fabricate`, fallback arch frames); shared story clearance/footprint helpers and floor/ceiling surface content (trim/sink inlays, floor content prefab, flush ceiling lighting via `TAK4_LIGHT`). |
+| `scripts/story_context_4TAK.lua` | Stage B1/B2 story-local renderer/prefab context (`TAK4_STORY_CONTEXT`, `TAK4_ROOMS.render_context`), story chunk/edge population (including diagonal half split-side descriptors), shared shell wall/trim rendering, exposed-edge window prefabs including diagonal-half edge and 45-degree diagonal windows/jambs/lintels via shared prefab/material/slab paths, and 192-wide story door prefabs (`kind="door"` frames + `func_door` leaf entities via `Fabricate`, fallback arch frames); shared story clearance/footprint helpers and floor/ceiling surface content (trim/sink inlays, floor content prefab, flush ceiling lighting via `TAK4_LIGHT`). |
 | `scripts/story_gameplay_4TAK.lua` | Stage D2 story gameplay execution (`TAK4_STORY_GAMEPLAY`): story-local placement spots/guards, mixed-size larger prefab prop kits through shared `Fab_pick`/`Fabricate`/story skins with footprint/center/guard validation, budget bookkeeping and isolated encounter pass. |
 | `games/4TAK/` | Game data: themes/materials, monsters/weapons/pickups, params, levels, prefabs/fabs, showcase. |
 | `source/` | C++ generator/export code (including `4TAK_map.cc`, checker headers). |
@@ -181,8 +181,16 @@ before `TAK4_VERTICAL.index` use span lookup/fallback in `vertical_4TAK.lua`.
   now emit real centered 192-passage door prefabs (frame + `func_door` leaf)
   explicitly flagged with `is_secret`/`secret` use the secret prefab (no
   automatic secret assignment yet) and nav treats planned story doorways as
-  open static passages. Below-ground stories (stage C), diagonal story-cell
-  windows and automatic hidden-secret access remain deferred.
+  open static passages. Diagonal story-cell window support landed: diagonal
+  seed halves (`1/3/7/9` and `.top`) classify their two cardinal outer
+  borders plus the diagonal split side from the sibling half with explicit
+  context/grid lookup (sealed missing/occupied/internal splits), populate
+  diagonal edge/wall descriptors, and plan/render diagonal `where="diagonal"`
+  window prefabs with 45-degree transforms and rotated jamb/lintel wall
+  pieces; exposed cardinal outer borders keep the normal edge-window path.
+  Production storey tower site eligibility remains rectangular (`mez_seed_usable`
+  rejects diagonal cells) - no diagonal tower sites were enabled. Below-ground
+  stories (stage C) and automatic hidden-secret access remain deferred.
 - **TAK4_FACILITY** - room profiles/fixtures/movers/routes; recorded fixtures
   and movers include `z1..z2` bounds plus XY extents. Story-rendered fixtures
   are marked `story=true` and ignored by base fan placement; `TAK4_LIGHT`

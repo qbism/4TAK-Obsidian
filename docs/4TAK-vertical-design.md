@@ -294,8 +294,18 @@ room clusters, not as isolated-room fallbacks.
   when no footprint fits; reserved footprints keep story-local spots clear.
   Story door links now emit real shared `kind="door"` prefabs with linked
   `func_door` leaf entities (192-wide passage, story floor/skin/lintel,
-  explicit-secret-ready prefab selection); remaining gaps: automatic story
-  secret assignment/hidden access, diagonal story-cell windows, and
+  explicit-secret-ready prefab selection). Diagonal story-cell window support
+  landed: diagonal seed halves (`1/3/7/9` including `.top`) classify their two
+  cardinal outer borders plus the diagonal split side from the sibling half
+  (explicit story context/grid lookup; sealed internal/occupied/missing
+  splits), populate diagonal edge descriptors, and plan existing
+  `where="diagonal"` window prefabs with 45-degree rotated transforms,
+  jambs/lintels cut from diagonal wall runs, and normal edge windows on
+  exposed cardinal outer borders. Sealed splits and internal diagonal edges
+  stay opaque; no global `SEEDS` lookups. Production storey tower sites remain
+  rectangular (`mez_seed_usable` rejects diagonal cells), so diagonal support
+  is exercised by synthetic story cells/tests rather than emitted towers.
+  Remaining gaps: automatic story secret assignment/hidden access and
   below-ground stories (stage C remains deferred).
 
 ### 2. Variable-pitch upper plates - landed
@@ -317,9 +327,12 @@ room clusters, not as isolated-room fallbacks.
 - Attach bridge and balcony endpoints to actual floor regions at their own
   elevations; aligned spans are preferred, with stair bridges for mismatches
   up to one pitch.
-- Remaining: below-ground stories (stage C) and generalized stair/elevator
-  cores not tied to the legacy mezzanine path; story-room gameplay parity
-  landed through stage D2 (remaining D2 gaps noted above).
+- Remaining: below-ground stories (stage C), diagonal story-cell support in
+  production storey site eligibility (still rectangular; story
+  context/renderer support landed for synthetic/present diagonal cells), and
+  generalized stair/elevator cores not tied to the legacy mezzanine path;
+  story-room gameplay parity landed through stage D2 (remaining D2 gaps noted
+  above).
 
 ### 4. Navigation, gameplay and quality validation - in progress
 
@@ -331,7 +344,7 @@ room clusters, not as isolated-room fallbacks.
   items, monsters/encounters and explicit secret slots on the correct floor
   identity using story-local spots; story door links emit shared door
   prefabs/`func_door` leaves as well (remaining gaps: automatic hidden
-  secrets, diagonal story-cell windows, and stage C below-ground stories).
+  secrets, and stage C below-ground stories).
 - Check route reachability, vertical bypasses, falls/void edges, ceiling
   clearance, elevator access, and two-player landing/bridge widths.
 - Test repeated seeds, compile BSP/VIS/RAD, then inspect representative maps

@@ -127,10 +127,18 @@ placement stage.
   story floor/ceiling trim/sink inlays, floor content prefabs, shared
   `TAK4_LIGHT` flush ceiling fixtures/lighting and mixed larger prop kits
   (see D2 follow-up below), and story door prefabs/`func_door` leaves landed
-  after that. Still not covered: automatic story secret assignment/hidden
-  access, diagonal story-cell windows, and below-ground stories (stage C
-  deferred). Base rooms keep their existing window/prefab path and RNG
-  unchanged.
+  after that. Diagonal story-cell windows landed as the remaining B2 gap:
+  diagonal seed halves (`1/3/7/9` and `.top`) expose only their two cardinal
+  outer borders plus a split-side classification from the sibling half
+  (explicit context/grid lookup; sealed internal/occupied/missing splits),
+  story edges carry diagonal geometry, `plan_shell` selects shared
+  `where="diagonal"` window prefabs and cuts rotated diagonal jambs/lintels,
+  and cardinal outer borders of diagonal halves keep the normal edge-window
+  path. Production storey tower site eligibility remains rectangular
+  (`mez_seed_usable` rejects diagonal cells); no diagonal tower sites were
+  enabled. Still not covered: automatic story secret assignment/hidden
+  access and below-ground stories (stage C deferred). Base rooms keep their
+  existing window/prefab path and RNG unchanged.
 
 ## Target model
 
@@ -193,8 +201,10 @@ Target model:
 - Use per-story exposure metadata for window/overlook selection.
 - B2 originally left architectural-only prefabs/no floor-ceiling content or
   diagonal story windows; the later surface follow-up adds floor/ceiling trim
-  and content/lighting through the shared context/pipeline. Diagonal story
-  windows and below-ground generation remain open (stage C).
+  and content/lighting through the shared context/pipeline, and diagonal
+  story-cell window support is now landed in the story context/renderer
+  (production tower sites remain rectangular). Below-ground generation
+  remains open (stage C).
 
 ### C. Below-ground stories
 
@@ -317,20 +327,22 @@ Target model:
   reachability/room counts and check_storeys probes.
 - Remaining gaps: automatic hidden-secret access (secret rooms require
   explicit `set_secret`; non-secret gallery/annex leave
-  `tak4_budget.secrets` unspent), diagonal story-cell window candidates, and
-  below-ground stories (stage C deferred).
+  `tak4_budget.secrets` unspent) and below-ground stories (stage C deferred).
+  Diagonal story-cell windows landed; production storey tower site
+  eligibility remains rectangular (diagonal cells are rejected by
+  `mez_seed_usable` and supported only by the story context/renderer/tests).
 
 ## Current next step: stage C / remaining vertical gaps
 
 Stages A, B1, B2, D1, D2, the B/D surface/content/lighting/larger-kit
-follow-up and story door prefabs/`func_door` leaves are landed. Story rooms
-execute normal budgets, items, monsters/encounters, explicit secrets,
-mixed-size prefab dressing, floor/ceiling trim, floor content prefabs, flush
-ceiling lighting and real story doors on story-local spots/links; normal
-links, reports and nav cover stair/gallery/bridge/door connections without
-legacy storey double-placement. Remaining vertical work is stage C
-below-ground stories (explicitly deferred), diagonal story-cell window
-candidates, and optional automatic hidden-secret access.
+follow-up, story door prefabs/`func_door` leaves and diagonal story-cell
+window support are landed. Story rooms execute normal budgets, items,
+monsters/encounters, explicit secrets, mixed-size prefab dressing,
+floor/ceiling trim, floor content prefabs, flush ceiling lighting and real
+story doors on story-local spots/links; normal links, reports and nav cover
+stair/gallery/bridge/door connections without legacy storey double-placement.
+Remaining vertical work is stage C below-ground stories (explicitly deferred)
+and optional automatic hidden-secret access.
 
 ## Removing the S.area compatibility path
 

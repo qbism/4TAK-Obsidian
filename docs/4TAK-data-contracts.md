@@ -576,11 +576,19 @@ the same upper rooms.
 - Base `ROOM_CLASS` chunk arrays (`floor_chunks`/`ceil_chunks`/`liquid_chunks`)
   are preserved untouched; base story-local containers remain empty tables.
   Story rooms' ROOM_CLASS placeholder arrays are also left empty.
-- `story_edges` keys are direction (`2/4/6/8`) then line coordinate; values are
+- `story_edges` keys are direction (`2/4/6/8` for cardinals, plus diagonal
+  split corner directions `1/3/7/9`) then line coordinate; values are
   caller-owned edge buckets `{dir,line,kind,room,floor_h,ceil_h,cells,runs,
-  openings,doors}`. Door bucket entries copy the link's `center`/`width`/
-  `from`/`to`/`floor_h` plus optional `kind`/`is_secret`/`secret`/`is_locked`/
-  `locked`/`lock`/`enabled`/`key`/`door_key` flags without mutating the link.
+  openings,doors}`. Diagonal buckets also carry `diagonal=true`, `seed`, and
+  chord geometry `{x1,y1,x2,y2,length}`; diagonal runs add `diagonal=true`,
+  `dir`, endpoints/chord `length` and `u1/u2` distances along the chord.
+  Diagonal half cells populate only valid cardinal outer borders plus their
+  split side (internal same-room siblings are skipped); structural diagonal
+  wall descriptors (`dir` corner, `x1..y2` or `seed`/`cell`) attach to the
+  matching diagonal bucket. Door bucket entries copy the link's `center`/
+  `width`/`from`/`to`/`floor_h` plus optional `kind`/`is_secret`/`secret`/
+  `is_locked`/`locked`/`lock`/`enabled`/`key`/`door_key` flags without
+  mutating the link.
 - Populated `story_chunks` records: one `story_floor` and one `story_ceil`
   chunk per story room covering the room's cell bounds (`sx1..sy2`, `x1..y2`,
   `sw/sh`, `cells`, `story_room`, `is_story_chunk=true`, floor/ceil Z and
@@ -632,7 +640,7 @@ the same upper rooms.
 | `slab_owner` | yes | Owner of the slab under this cell: the cell's room for story cells, base room for the level-1 host base cell. |
 | `roof_owner` | yes | Owner of the ceiling/roof over this cell: next story room, annex roof owner, or host base room; host base cell uses the first story room. |
 | `area` | yes | Host base `AREA` (`A`), shared by all cells in the tower. |
-| `seed` | yes | Base `SEED` (`SEEDS[sx][sy]`, or a diagonal half if ever added). |
+| `seed` | yes | Base `SEED` (`SEEDS[sx][sy]`; diagonal halves/`.top` are supported by the story context/renderer and synthetic tests, though production storey site eligibility remains rectangular and rejects diagonal cells). |
 | `space` | optional | Assigned by `TAK4_VERTICAL.index` (`span.cell.space`). |
 
 Construction details:
@@ -953,7 +961,12 @@ story-room boundary classification:
   seeds select the correct neighbouring half.
 - For each cell it checks cardinal directions `{2,4,6,8}` that are valid
   borders for the seed (a diagonal half exposes only its two border cardinals;
-  split sides are not reported as sky).
+  split sides are not reported as sky) plus the diagonal half's split corner
+  direction `10-diagonal` (`diag 1->9, 3->7, 7->3, 9->1`), resolved from the
+  sibling half via the same explicit context/grid lookup. Missing split
+  siblings are sealed (never sky); internal same-room/occupied story siblings
+  and sealed base areas are sealed, open/void/sky/yard sibling areas classify
+  like cardinal neighbours. Invalid cardinals of a diagonal half stay unset.
 - Missing/unknown input never crashes and never claims exposure: invalid `R`
   or missing `cells` returns a fresh empty result without mutation; missing
   `LEVEL.tak4_seeds`, missing seeds/cells, or missing z yields a sealed
@@ -1006,9 +1019,10 @@ base and story rooms without reading global `SEEDS`:
 | `ctx:cell_of_seed(S)`, `ctx:cell_at(S,z)`, `ctx:chunks(kind)`, `ctx:edges(kind)`, `ctx:exposure_flags()`, `ctx:window_eligible(dir)` | Story cell/container/exposure accessors. |
 | `TAK4_STORY_CONTEXT.populate(LEVEL, R, data)` | Populate `story_chunks`/`story_edges` from cells plus structural `walls`, `openings`, `doors`, `stair_cuts`, `slab_slot`, `roof_slot`, `shell`, `primary`/materials. Idempotent reset; no-op for base rooms. |
 | `TAK4_STORY_CONTEXT.edge_exposure_kind(ctx, cell, dir)` / `.edge_window_eligible(ctx, cell, dir)` | Per-cell exposed-edge lookup from `R.exposure.cell_dirs` (explicit classification fallback); sealed/missing is `(false, nil)`. |
-| `TAK4_STORY_CONTEXT.plan_shell(LEVEL, ctx, shell)` | Deterministic shell plan cached on `shell._story_plan`: exposed boundary window candidates (respecting theme window group, wall boundary match, width/fit margins, openings, stair cuts, bridge mouths and door links), wall-run cuts/top lintels, and 192-wide story door specs (`doors`: shared `kind="door"` prefabs, `frames`: fallback arches only). Door picks require `where="edge"`, `seed_w=2`, 144-clear; explicit `is_secret`/`secret` flags request/fallback to the secret prefab (`TAK4_Door_Secret` or prefab `secret=true`). Selection goes through shared `Fab_pick`; no global `SEEDS`/`SEED_W`/`SEED_H`. |
+| `TAK4_STORY_CONTEXT.plan_shell(LEVEL, ctx, shell)` | Deterministic shell plan cached on `shell._story_plan`: exposed boundary window candidates (respecting theme window group, wall boundary match, width/fit margins, openings, stair cuts, bridge mouths and door links), wall-run cuts/top lintels, diagonal wall cuts (`diagonal_walls`), and 192-wide story door specs (`doors`: shared `kind="door"` prefabs, `frames`: fallback arches only). Square cells keep `where="edge"`, `seed_w=1`; diagonal halves use their two cardinal outer borders with the edge path and their exposed split side with `where="diagonal"`, `seed_w=seed_h=1` (selecting existing diagonal window prefabs such as `TAK4_Window_1_Diagonal`), 45-degree window transforms and rotated jamb/lintel pieces (diagonal synthetic fallback wall runs are created for present/selected diagonal cells without matching shell walls). Diagonal picks go through shared `Fab_pick`; window request `height` reflects 144+ story headroom, and openings/doors/stair cuts/bridge mouths matching the diagonal dir/line/interval block the candidate. Door picks require `where="edge"`, `seed_w=2`, 144-clear; explicit `is_secret`/`secret` flags request/fallback to the secret prefab (`TAK4_Door_Secret` or prefab `secret=true`). Selection goes through shared `Fab_pick`; no global `SEEDS`/`SEED_W`/`SEED_H`. |
 | `TAK4_STORY_CONTEXT.render_openings(LEVEL, ctx, shell, plan)` | Emit planned story windows, real door prefabs (`Fabricate` emits the frame + linked `func_door` leaf) and fallback arch frames with story material skins (`wall`/`outer`/`floor`/`ceil`/`trim`); sets `tak4_ceil` and `tak4_lintel=ceil_h` on doors; idempotent via plan `emitted` flag; counts `LEVEL._tak4_story_doors` (`doors`/`secret`/`arch_frames`). |
-| `TAK4_STORY_CONTEXT.window_transform(win)` / `.frame_transform(fr)` / `.door_transform(dr)` | Build `Trans.box_transform` placements aligned to the story wall centerline (window depth 32 around the wall; 256-wide door/arch footprint keeping the 192 passage clear; `door_transform` uses base edge-door orientation `10-dir`). |
+| `TAK4_STORY_CONTEXT.window_transform(win)` / `.frame_transform(fr)` / `.door_transform(dr)` | Build placements aligned to the story wall centerline (window depth 32 around the wall; 256-wide door/arch footprint keeping the 192 passage clear; `door_transform` uses base edge-door orientation `10-dir`). Cardinal windows keep `Trans.box_transform`; diagonal windows (`win.diagonal`) use `.diagonal_window_transform` with an arbitrary 45-degree `rotate`, chord endpoints/inset width, 32 thickness centered on the chord, and local +Y facing the owning half's interior. |
+| `TAK4_STORY_CONTEXT.diagonal_wall_transform(piece)` / `.render_diagonal_walls(LEVEL, ctx, plan)` | Emit rotated diagonal wall jamb/lintel pieces (`plan.diagonal_walls`) through shared `TAK4_GEOMETRY.slab` with 16-unit backing centered on the chord; diagonal runs stay out of cardinal `build_walls` (`plan.cut_walls`). |
 | `TAK4_STORY_CONTEXT.door_stats(LEVEL)` / `.summarize_doors(LEVEL)` | Return/copy story door counters and emit `4TAK story doors: doors=%d secret=%d arch_frames=%d`. |
 | `TAK4_STORY_CONTEXT.render_chunk(LEVEL, chunk, ctx)` | Called by `Render_chunk` for story chunks once (`_story_rendered`); emits shared slab/roof, calls shared `build_walls` with the story area view and window-cut wall runs, emits story windows/doors/arch fallbacks, then calls `render_surface`. Uses isolated deterministic RNG streams so story prefab picks do not perturb base-room RNG. |
 | `TAK4_STORY_CONTEXT.room_guards(LEVEL, R)` | Shared story clearance guards (shell/edge openings, 192-wide door/arch thresholds, stair cuts/return flights, bridge mouths, solid entities, moving reservations, non-room z-spans). Used by surface placement and `TAK4_STORY_GAMEPLAY.guard_rects`. |
@@ -1043,11 +1057,15 @@ The remaining B/D surface gap is now landed too: story floor/ceiling chunks
 render perimeter trim/sink bands, an optional floor content prefab and flush
 ceiling fixtures/lights through shared context/`TAK4_LIGHT` helpers, and
 story prop dressing uses mixed-size prefab kits where footprint/height allow;
-footprints are reserved for spots. Still deferred: door-leaf/`func_door`
-story entities, automatic hidden-secret access, diagonal story-cell
-windows/prefabs, and below-ground stories (stage C remains deferred). Where exposure semantics remain conservative
-(occupied-neighbour sealing, sealed missing data), follow up with targeted
-tests before enabling new gameplay.
+footprints are reserved for spots. Diagonal story-cell window support landed
+(diagonal half exposure incl. split side, edge/diagonal wall descriptors,
+shared diagonal prefab selection, 45-degree transforms/jambs/lintels, normal
+edge windows on exposed cardinal outer borders), with production storey tower
+site eligibility still rectangular (`mez_seed_usable` rejects diagonal cells;
+no diagonal tower sites enabled). Still deferred: automatic hidden-secret
+access and below-ground stories (stage C remains deferred). Where exposure
+semantics remain conservative (occupied-neighbour sealing, sealed missing
+data), follow up with targeted tests before enabling new gameplay.
 
 ---
 

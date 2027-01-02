@@ -628,6 +628,15 @@ local function is_border_dir(S,dir)
   return false
 end
 
+-- Corner direction tangent to a diagonal half's split edge (1->9, 3->7,
+-- 7->3, 9->1); nil for square/dead seeds. The split side is a real boundary
+-- between the two halves, never a map edge.
+local function diagonal_split_dir(S)
+  local d = type(S) == "table" and S.diagonal or nil
+  if d == 1 or d == 3 or d == 7 or d == 9 then return 10 - d end
+  return nil
+end
+
 local function neighbor_seed(S,dir,seeds,ctx)
   if not S then return nil end
   if ctx and type(ctx.neighbor) == "function" then
@@ -653,12 +662,16 @@ end
 local function classify_exposure(LEVEL,R,cell,z,dir,seeds,ctx)
   local S = type(cell) == "table" and cell.seed or nil
   if type(seeds) ~= "table" or type(S) ~= "table" or S.is_dead then return nil end
-  if not is_border_dir(S,dir) then return nil end
+  local outer = is_border_dir(S,dir)
+  local split = (diagonal_split_dir(S) == dir)
+  if not outer and not split then return nil end
 
   local N = neighbor_seed(S,dir,seeds,ctx)
   if not N then
-    -- Valid border with no neighbouring seed: the edge of the seed grid.
-    return "sky"
+    -- Valid outer border with no neighbouring seed: the edge of the seed grid.
+    -- A missing split sibling is sealed (it is never a map edge).
+    if outer then return "sky" end
+    return nil
   end
   if N.is_dead then return nil end
 
@@ -733,7 +746,7 @@ function TAK4_ROOMS.exposure(LEVEL,R,ctx_or_grid)
       if z == nil then z = cell.floor_h end
       if z ~= nil then
         local bydir
-        for _,dir in ipairs(CARDINAL_DIRS) do
+        local function check_dir(dir)
           local kind = classify_exposure(LEVEL,R,cell,z,dir,seeds,ctx)
           if kind then
             mark(dir,kind)
@@ -741,6 +754,11 @@ function TAK4_ROOMS.exposure(LEVEL,R,ctx_or_grid)
             bydir[dir] = kind
           end
         end
+        for _,dir in ipairs(CARDINAL_DIRS) do check_dir(dir) end
+        -- Diagonal halves also have one diagonal split edge (corner dir);
+        -- classify it from the sibling half with the same sealed/open rules.
+        local split = diagonal_split_dir(cell.seed)
+        if split then check_dir(split) end
         if bydir then cell_dirs[cell] = bydir end
       end
     end

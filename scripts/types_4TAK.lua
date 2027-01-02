@@ -156,10 +156,11 @@
 ---@field _story_plan? STORY_SHELL_PLAN Cached shell plan (windows/doors/frames/cut_walls).
 
 ---@class STORY_SHELL_PLAN
----@field windows table[] Exposed boundary window prefab placements.
+---@field windows table[] Exposed boundary window prefab placements (cardinal edge windows, plus diagonal=true split windows with x1..y2 chord endpoints, length, angle and diag_wall).
 ---@field doors? STORY_DOOR_PLAN[] Planned kind="door" prefabs ({door,dir,line,center,width,z,floor_h,ceil_h,room,rctx,def,is_secret,secret}).
 ---@field frames? STORY_DOOR_PLAN[] Fallback non-blocking arch frames used only when no story door prefab is available.
----@field cut_walls STORY_WALL_RUN[] Wall runs after window cuts.
+---@field cut_walls STORY_WALL_RUN[] Cardinal wall runs after window cuts (diagonal runs filtered out; synthetic outer walls included for diagonal story cells).
+---@field diagonal_walls? table[] Cut diagonal wall pieces (jambs/lintels) with diagonal=true, dir/line, chord endpoints x1..y2, angle, length, u1/u2, z1/z2, material; emitted via render_diagonal_walls.
 ---@field emitted? boolean True after render_openings emitted the plan once.
 
 ---@class STORY_DOOR_PLAN
@@ -196,9 +197,18 @@
 ---@field material? string
 ---@field key? string
 ---@field room? ROOM|STOREY_ROOM Assigned enclosing story room.
+---@field diagonal? boolean True for a 45-degree diagonal wall run (corner dir 1/3/7/9).
+---@field line? number Corner diagonal bucket key (x+y for 1/9, y-x for 3/7).
+---@field x1? number
+---@field y1? number
+---@field x2? number
+---@field y2? number
+---@field length? number
+---@field u1? number Distance along diagonal chord.
+---@field u2? number Distance along diagonal chord.
 
 ---@class STORY_EDGES
----@field floor table<integer,table<number,STORY_EDGE_BUCKET>> Story-local floor edges keyed by direction then line.
+---@field floor table<integer,table<number,STORY_EDGE_BUCKET>> Story-local floor edges keyed by direction then line (cardinal 2/4/6/8 plus diagonal split 1/3/7/9).
 ---@field ceil table<integer,table<number,STORY_EDGE_BUCKET>> Story-local ceiling edges keyed by direction then line.
 
 ---@class STORY_EDGE_BUCKET
@@ -212,6 +222,13 @@
 ---@field runs table[]
 ---@field openings table[]
 ---@field doors table[]
+---@field diagonal? boolean True for a diagonal split-side bucket.
+---@field seed? SEED Owning diagonal half seed.
+---@field x1? number
+---@field y1? number
+---@field x2? number
+---@field y2? number
+---@field length? number
 
 ---@class STORY_CONTEXT
 ---@field IS_STORY_CONTEXT boolean
@@ -244,8 +261,12 @@
 ---@field trace_rect_clear? fun(LEVEL: table, R: ROOM|STOREY_ROOM, rect: table, z: number): boolean Trace-based footprint clearance check.
 ---@field plan_surface? fun(LEVEL: table, ctx: STORY_CONTEXT, chunk: STORY_CHUNK): STORY_SURFACE_PLAN? Deterministic floor/ceiling surface plan.
 ---@field render_surface? fun(LEVEL: table, ctx: STORY_CONTEXT, chunk: STORY_CHUNK): STORY_SURFACE_PLAN? Emit trim/content/lighting for a story chunk once.
----@field plan_shell? fun(LEVEL: table, ctx: STORY_CONTEXT, shell: STORY_SHELL): STORY_SHELL_PLAN Deterministic window/door-prefab/fallback-frame shell plan (cached on shell._story_plan).
+---@field plan_shell? fun(LEVEL: table, ctx: STORY_CONTEXT, shell: STORY_SHELL): STORY_SHELL_PLAN Deterministic window/door-prefab/fallback-frame/diagonal-wall shell plan (cached on shell._story_plan).
 ---@field render_openings? fun(LEVEL: table, ctx: STORY_CONTEXT, shell: STORY_SHELL, plan?: STORY_SHELL_PLAN): STORY_SHELL_PLAN? Emit windows, story door prefabs/func_door leaves and fallback frames once.
+---@field window_transform? fun(win: table): table? Cardinal edge window box transform or 45-degree diagonal window strip transform.
+---@field diagonal_window_transform? fun(win: table): table? 45-degree diagonal window strip transform facing the owning half interior.
+---@field diagonal_wall_transform? fun(piece: table, thickness?: number): table? Rotated slab transform for diagonal wall jamb/lintel pieces.
+---@field render_diagonal_walls? fun(LEVEL: table, ctx: STORY_CONTEXT, plan: STORY_SHELL_PLAN): STORY_SHELL_PLAN? Emit rotated diagonal wall pieces via shared TAK4_GEOMETRY.slab once per plan.
 ---@field door_transform? fun(door_plan: STORY_DOOR_PLAN): table? Story door prefab box transform (256x32 frame around the 192-wide link, base edge-door orientation).
 ---@field door_stats? fun(LEVEL: table): STORY_DOOR_STATS
 ---@field summarize_doors? fun(LEVEL: table): integer, integer, integer Emit concise `4TAK story doors: doors=%d secret=%d arch_frames=%d` line.
@@ -574,8 +595,8 @@
 ---@field by_area table<AREA,TAK4_SPACE[]>
 
 ---@class TAK4_EXPOSURE
----@field dirs table<integer,string> Room-level direction tag: "open"|"sky"|"yard".
----@field cell_dirs table<STOREY_CELL,table<integer,string>> Per-story-cell border tags for exact window/overlook eligibility.
+---@field dirs table<integer,string> Room-level direction tag: "open"|"sky"|"yard" (cardinal dirs plus diagonal split corner dirs 1/3/7/9).
+---@field cell_dirs table<STOREY_CELL,table<integer,string>> Per-story-cell border tags for exact window/overlook eligibility (diagonal halves include their split corner dir when exposed).
 ---@field has_open boolean
 ---@field has_yard boolean
 ---@field has_sky boolean

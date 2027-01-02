@@ -269,6 +269,73 @@ end, function(grid,level)
   assert(exp.dirs[2] == "sky" and exp.dirs[4] == "sky" and exp.dirs[8] == "sky")
 end)
 
+-- Diagonal split side classification: sibling half open/yard/sealed and
+-- occupied siblings seal; explicit grid lookups only (no global SEEDS).
+with_fixture(2,1, function(grid,level)
+  local base = make_area("floor", {ceil_h=256})
+  local S = grid[1][1]
+  S:set_base_area(base)
+  local T = make_seed(1,1,make_area("void", {ceil_h=0}))
+  S.diagonal, T.diagonal = 1, 9
+  S.top, T.bottom = T, S
+  local R = {name="STOREY_ROOM_DIAG_SPLIT", is_story_room=true, floor_h=192, cells={}}
+  add_story_cell(R, S, base, 192, 320)
+  level.storeys = {rooms={R}, links={}, towers={}}
+end, function(grid,level)
+  local R = level.storeys.rooms[1]
+  local cell = R.cells[1]
+  local T = grid[1][1].top
+  local exp = TAK4_ROOMS.exposure(level, R, grid)
+  assert(exp.cell_dirs[cell][9] == "open", "diagonal split sibling void is open")
+  assert(exp.dirs[9] == "open", "aggregate diagonal dir exposes split")
+  assert(exp.dirs[2] == "sky" and exp.dirs[4] == "sky")
+  assert(exp.dirs[6] == nil and exp.dirs[8] == nil,
+    "invalid diagonal half cardinals stay sealed")
+  local saved_grid = level.tak4_seeds
+  level.tak4_seeds = nil
+  local explicit = TAK4_ROOMS.classify_exposure(level, R, cell, 9, grid)
+  assert(explicit == "open", "explicit grid split classification")
+  level.tak4_seeds = saved_grid
+
+  T:set_base_area(make_area("floor", {ceil_h=256}))
+  local sealed = TAK4_ROOMS.exposure(level, R, grid)
+  assert(sealed.cell_dirs[cell][9] == nil and sealed.dirs[9] == nil,
+    "sealed split sibling keeps diagonal edge opaque")
+
+  T:set_base_area(make_area("floor", {is_outdoor=true, ceil_h=256}))
+  local yard = TAK4_ROOMS.exposure(level, R, grid)
+  assert(yard.cell_dirs[cell][9] == "yard" and yard.has_yard)
+
+  local Q = {name="STOREY_ROOM_OTHER", is_story_room=true, floor_h=192, cells={}}
+  add_story_cell(Q, T, grid[1][1]:base_area(), 192, 320)
+  local busy = TAK4_ROOMS.exposure(level, R, grid)
+  assert(busy.cell_dirs[cell][9] == nil,
+    "occupied sibling story cell seals diagonal split")
+end)
+
+-- Top half (diag 7) resolves its split direction 3 through the bottom
+-- sibling and keeps only its two cardinal outer borders.
+with_fixture(1,1, function(grid,level)
+  local base = make_area("floor", {ceil_h=256})
+  local S = grid[1][1]
+  S:set_base_area(make_area("void", {ceil_h=0}))
+  local T = make_seed(1,1,base)
+  S.diagonal, T.diagonal = 3, 7
+  S.top, T.bottom = T, S
+  local R = {name="STOREY_ROOM_DIAG_TOP_SPLIT", is_story_room=true, floor_h=192, cells={}}
+  add_story_cell(R, T, base, 192, 320)
+  level.storeys = {rooms={R}, links={}, towers={}}
+end, function(grid,level)
+  local R = level.storeys.rooms[1]
+  local exp = TAK4_ROOMS.exposure(level, R)
+  assert(exp.cell_dirs[R.cells[1]][3] == "open")
+  assert(exp.dirs[4] == "sky" and exp.dirs[8] == "sky")
+  assert(exp.dirs[2] == nil and exp.dirs[6] == nil)
+  local count = 0
+  for _ in pairs(exp.dirs) do count = count + 1 end
+  assert(count == 3, "two outer cardinals plus the diagonal split")
+end)
+
 -- Another occupied storey cell at the same elevation seals the edge.
 with_fixture(2,1, function(grid,level)
   local base = make_area("floor", {ceil_h=256})

@@ -29,8 +29,129 @@ C.IS_STORY_CONTEXT = true
 C.WINDOW_EXPOSURE = { open = true, sky = true, yard = true }
 
 local CARDINAL_DIRS = { 2, 4, 6, 8 }
+local CORNER_DIRS = { 1, 3, 7, 9 }
 local DIR_DX = { [1] = -1, [2] = 0, [3] = 1, [4] = -1, [6] = 1, [7] = -1, [8] = 0, [9] = 1 }
 local DIR_DY = { [1] = 1, [2] = -1, [3] = 1, [4] = 0, [6] = 0, [7] = -1, [8] = 1, [9] = -1 }
+
+local function is_corner_dir(dir)
+  return dir == 1 or dir == 3 or dir == 7 or dir == 9
+end
+
+-- Valid seed-half helpers (numeric 1/3/7/9 only; "dead" halves are inert).
+local function seed_diagonal(S)
+  local d = type(S) == "table" and S.diagonal or nil
+  if d == 1 or d == 3 or d == 7 or d == 9 then return d end
+  return nil
+end
+
+local function diagonal_split_dir(S)
+  local d = seed_diagonal(S)
+  return d and (10 - d) or nil
+end
+
+-- The two cardinal outer borders of a diagonal half.
+local function diagonal_outer_dirs(S)
+  local d = seed_diagonal(S)
+  if d == 1 then return { 2, 4 } end
+  if d == 3 then return { 2, 6 } end
+  if d == 7 then return { 4, 8 } end
+  if d == 9 then return { 6, 8 } end
+  return nil
+end
+
+-- Constant used to key one diagonal line inside a direction bucket.
+-- NE-SW lines (corner dirs 1/9) use x+y; NW-SE lines (3/7) use y-x.
+local function diagonal_line(S, dir)
+  local x1, y1 = S.x1 or 0, S.y1 or 0
+  local y2 = S.y2 or y1
+  if dir == 1 or dir == 9 then return x1 + y2 end
+  if dir == 3 or dir == 7 then return y1 - x1 end
+  return nil
+end
+
+-- Diagonal edge endpoints in the seed/edge orientation (outward normal is
+-- the edge dir). Used for edge descriptors and bucket geometry.
+local function diagonal_edge_endpoints(S, dir)
+  local x1, y1, x2, y2 = S.x1, S.y1, S.x2, S.y2
+  if dir == 9 then return x1, y2, x2, y1 end
+  if dir == 1 then return x2, y1, x1, y2 end
+  if dir == 7 then return x1, y1, x2, y2 end
+  if dir == 3 then return x2, y2, x1, y1 end
+  return nil
+end
+
+-- Prefab orientation for a diagonal half: local +X runs along the split
+-- chord, local +Y points into the half (matching the prefab front convention).
+local function diagonal_axis(S)
+  local d = seed_diagonal(S)
+  if not d then return nil end
+  local x1, y1, x2, y2 = S.x1, S.y1, S.x2, S.y2
+  local ax, ay, bx, by
+  if d == 1 then ax, ay, bx, by = x2, y1, x1, y2
+  elseif d == 9 then ax, ay, bx, by = x1, y2, x2, y1
+  elseif d == 3 then ax, ay, bx, by = x2, y2, x1, y1
+  else ax, ay, bx, by = x1, y1, x2, y2 end
+  local dx, dy = bx - ax, by - ay
+  local len = math.sqrt(dx * dx + dy * dy)
+  if len < 0.001 then return nil end
+  return ax, ay, bx, by, len
+end
+
+local function diagonal_point(ax, ay, bx, by, len, u)
+  if len < 0.001 then return ax, ay end
+  local t = u / len
+  return ax + (bx - ax) * t, ay + (by - ay) * t
+end
+
+local function diagonal_angle(ax, ay, bx, by)
+  return math.deg(math.atan(by - ay, bx - ax))
+end
+
+local function diagonal_projection(ax, ay, bx, by, px, py)
+  local dx, dy = bx - ax, by - ay
+  local len = math.sqrt(dx * dx + dy * dy)
+  if len < 0.001 then return 0, 0 end
+  return ((px - ax) * dx + (py - ay) * dy) / len, len
+end
+
+-- Normalize a diagonal wall descriptor supplied by a storey builder or
+-- synthetic test into {diagonal=true, dir, line, x1..y2, length, u1,u2,...}.
+local function normalize_diagonal_wall(w)
+  if type(w) ~= "table" then return nil end
+  local dir = w.dir
+  if not is_corner_dir(dir) then return nil end
+  local S = w.seed or w.cell and w.cell.seed
+  local x1, y1, x2, y2 = w.x1, w.y1, w.x2, w.y2
+  if type(x1) ~= "number" or type(y1) ~= "number" or
+     type(x2) ~= "number" or type(y2) ~= "number" then
+    if type(S) == "table" then
+      local ax, ay, bx, by = diagonal_edge_endpoints(S, dir)
+      if ax then x1, y1, x2, y2 = ax, ay, bx, by end
+    end
+  end
+  if type(x1) ~= "number" or type(y1) ~= "number" or
+     type(x2) ~= "number" or type(y2) ~= "number" then
+    return nil
+  end
+  local dx, dy = x2 - x1, y2 - y1
+  local len = math.sqrt(dx * dx + dy * dy)
+  if len < 0.001 then return nil end
+  local line = w.line
+  if type(line) ~= "number" then
+    if dir == 1 or dir == 9 then line = x1 + y1
+    else line = y1 - x1 end
+  end
+  local nw = {}
+  for k, v in pairs(w) do nw[k] = v end
+  nw.diagonal = true
+  nw.dir = dir
+  nw.line = line
+  nw.x1, nw.y1, nw.x2, nw.y2 = x1, y1, x2, y2
+  nw.length = len
+  nw.u1 = type(w.u1) == "number" and w.u1 or 0
+  nw.u2 = type(w.u2) == "number" and w.u2 or len
+  return nw
+end
 
 local Context = {}
 Context.__index = Context
@@ -476,6 +597,38 @@ local function new_edge_bucket(map, dir, line, R, kind)
   return bucket
 end
 
+local function new_diagonal_bucket(map, dir, line, S, R, kind, ax, ay, bx, by, len)
+  local bucket = map[line]
+  if type(bucket) ~= "table" then
+    bucket = {
+      dir = dir,
+      line = line,
+      kind = kind,
+      diagonal = true,
+      room = R,
+      floor_h = R.floor_h,
+      ceil_h = R.ceil_h,
+      cells = {},
+      runs = {},
+      openings = {},
+      doors = {},
+      seed = S,
+      x1 = ax, y1 = ay, x2 = bx, y2 = by,
+      length = len,
+    }
+    map[line] = bucket
+  elseif kind and bucket.kind == nil then
+    bucket.kind = kind
+  end
+  bucket.diagonal = true
+  if bucket.x1 == nil and ax then
+    bucket.seed = S
+    bucket.x1, bucket.y1, bucket.x2, bucket.y2 = ax, ay, bx, by
+    bucket.length = len
+  end
+  return bucket
+end
+
 -- Populate a story room's story_chunks/story_edges from its cells and the
 -- structural shell data (wall runs, openings, doors, slab/roof slots).
 -- data fields: grid/grid_w/grid_h, walls, openings, doors, slab_slot,
@@ -575,10 +728,13 @@ function C.populate(LEVEL, R, data)
   local ceil_edges = R.story_edges.ceil
 
   -- Cell boundaries: explicit story-context neighbor lookup (never SEEDS).
+  -- Square cells check all four cardinals (unchanged). A diagonal half only
+  -- owns its two cardinal outer borders plus its diagonal split side.
   for _, cell in ipairs(cells) do
     local S = type(cell) == "table" and cell.seed or nil
     if type(S) == "table" then
-      for _, dir in ipairs(CARDINAL_DIRS) do
+      local dirs = diagonal_outer_dirs(S) or CARDINAL_DIRS
+      for _, dir in ipairs(dirs) do
         local N = ctx:neighbor(S, dir, nil)
         local Ncell = N and ctx:cell_of_seed(N) or nil
         local Nroom = Ncell and Ncell.room or nil
@@ -603,23 +759,73 @@ function C.populate(LEVEL, R, data)
           })
         end
       end
+      local split_dir = diagonal_split_dir(S)
+      if split_dir then
+        local N = ctx:neighbor(S, split_dir, nil)
+        local Ncell = N and ctx:cell_of_seed(N) or nil
+        local Nroom = Ncell and Ncell.room or nil
+        local skip = false
+        if Ncell and (Ncell == cell or Nroom == R) then skip = true end
+        if not skip then
+          local ax, ay, bx, by = diagonal_edge_endpoints(S, split_dir)
+          local dx, dy = bx - ax, by - ay
+          local len = math.sqrt(dx * dx + dy * dy)
+          local line = diagonal_line(S, split_dir)
+          local fmap = edge_map(floor_edges, split_dir)
+          local bucket = new_diagonal_bucket(fmap, split_dir, line, S, R,
+                                             "wall", ax, ay, bx, by, len)
+          table.insert(bucket.cells, cell)
+          table.insert(bucket.runs, {
+            u1 = 0, u2 = len, x1 = ax, y1 = ay, x2 = bx, y2 = by,
+            diagonal = true, dir = split_dir, length = len,
+            z1 = ctx.floor_h, z2 = ctx.ceil_h, kind = "boundary",
+          })
+          local cmap = edge_map(ceil_edges, split_dir)
+          local cbucket = new_diagonal_bucket(cmap, split_dir, line, S, R,
+                                               "ceil", ax, ay, bx, by, len)
+          table.insert(cbucket.cells, cell)
+          table.insert(cbucket.runs, {
+            u1 = 0, u2 = len, x1 = ax, y1 = ay, x2 = bx, y2 = by,
+            diagonal = true, dir = split_dir, length = len,
+            z = ctx.ceil_h, kind = "ceil",
+          })
+        end
+      end
     end
   end
 
   -- Structural wall runs computed by the storey builder (jambs/headers
   -- included). Only runs owned by this room (or plate-wide runs without an
-  -- owner) are attached.
+  -- owner) are attached. Diagonal wall runs use the corner direction and
+  -- endpoints (or seed/dir) instead of a cardinal outside line.
   for _, w in ipairs(data.walls or {}) do
     if w.room == nil or w.room == R then
-      local dir, line = w.dir, w.outside
-      if type(dir) == "number" and type(line) == "number" then
-        local map = edge_map(floor_edges, dir)
-        local bucket = new_edge_bucket(map, dir, line, R, "wall")
+      local nw = normalize_diagonal_wall(w)
+      if nw then
+        local map = edge_map(floor_edges, nw.dir)
+        local bucket = new_diagonal_bucket(map, nw.dir, nw.line,
+                                           nw.seed or (nw.cell and nw.cell.seed),
+                                           R, "wall", nw.x1, nw.y1, nw.x2, nw.y2,
+                                           nw.length)
         bucket.kind = "wall"
         table.insert(bucket.runs, {
-          u1 = w.u1, u2 = w.u2, z1 = w.z1, z2 = w.z2,
-          material = w.material, plain = w.plain, kind = "wall",
+          u1 = nw.u1, u2 = nw.u2, x1 = nw.x1, y1 = nw.y1, x2 = nw.x2, y2 = nw.y2,
+          diagonal = true, dir = nw.dir, length = nw.length,
+          z1 = nw.z1, z2 = nw.z2, material = nw.material,
+          plain = nw.plain, kind = "wall",
         })
+      else
+        local dir, line = w.dir, w.outside
+        if type(dir) == "number" and type(line) == "number" and
+           not is_corner_dir(dir) then
+          local map = edge_map(floor_edges, dir)
+          local bucket = new_edge_bucket(map, dir, line, R, "wall")
+          bucket.kind = "wall"
+          table.insert(bucket.runs, {
+            u1 = w.u1, u2 = w.u2, z1 = w.z1, z2 = w.z2,
+            material = w.material, plain = w.plain, kind = "wall",
+          })
+        end
       end
     end
   end
@@ -817,6 +1023,7 @@ function C.plan_shell(LEVEL, ctx, shell)
     doors = {},
     frames = {},
     cut_walls = type(shell.walls) == "table" and shell.walls or {},
+    diagonal_walls = {},
   }
   if type(Fab_pick) ~= "function" or type(Fabricate) ~= "function" or
      type(PREFABS) ~= "table" then
@@ -845,11 +1052,44 @@ function C.plan_shell(LEVEL, ctx, shell)
     end
   end
 
+  -- Split cardinal and diagonal structural wall runs. Cardinal runs keep
+  -- their original references/order; diagonal runs are emitted separately
+  -- through the rotated slab/window path.
+  local card_walls = {}
+  local diag_descs = {}
+  for _,w in ipairs(walls) do
+    if is_corner_dir(w.dir) or w.diagonal then
+      local nw = normalize_diagonal_wall(w)
+      if nw then diag_descs[#diag_descs + 1] = nw end
+    else
+      card_walls[#card_walls + 1] = w
+    end
+  end
+  local effective_card = {}
+  for _,w in ipairs(card_walls) do effective_card[#effective_card + 1] = w end
+  local synthetic_card_added = false
+  local function synth_card_wall(dir, line, u1, u2, z1, z2, R, rctx)
+    local sw = {
+      dir = dir, outside = line, u1 = u1, u2 = u2, z1 = z1, z2 = z2,
+      material = rctx and rctx.materials and rctx.materials.wall or "wall",
+      plain = false, room = R,
+      key = table.concat({ "synth", dir, line, z1, z2 }, ":"),
+      synthetic = true,
+    }
+    effective_card[#effective_card + 1] = sw
+    synthetic_card_added = true
+    return sw
+  end
+
   local room_ctx_cache = {}
   local candidates = {}
+  local diag_plans = {}
+  local used_diag_desc = {}
   for _,cell in ipairs(cells) do
     local S = cell.seed
-    if type(S) == "table" and not S.diagonal and not S.top then
+    local diag = seed_diagonal(S)
+    if type(S) == "table" and not diag and not S.top then
+      -- Square story cell: exact pre-existing behavior.
       local R = cell.room or (ctx and ctx.room)
       local rctx = story_room_context(LEVEL, ctx, R, room_ctx_cache)
       local floor_h = cell.floor_h or (R and R.floor_h) or (rctx and rctx.floor_h)
@@ -860,7 +1100,7 @@ function C.plan_shell(LEVEL, ctx, shell)
           if eligible then
             local line = story_cell_wall_line(S, dir)
             local u1, u2 = story_cell_u_span(S, dir)
-            for _,w in ipairs(walls) do
+            for _,w in ipairs(card_walls) do
               if w.dir == dir and type(w.outside) == "number" and
                  math.abs(w.outside - line) <= 0.5 and
                  w.z1 <= floor_h + 0.5 and w.z2 >= ceil_h - 0.5 then
@@ -885,6 +1125,141 @@ function C.plan_shell(LEVEL, ctx, shell)
           end
         end
       end
+    elseif type(S) == "table" and diag then
+      local R = cell.room or (ctx and ctx.room)
+      local rctx = story_room_context(LEVEL, ctx, R, room_ctx_cache)
+      local floor_h = cell.floor_h or (R and R.floor_h) or (rctx and rctx.floor_h)
+      local ceil_h = cell.ceil_h or (R and R.ceil_h) or (rctx and rctx.ceil_h)
+      if rctx and floor_h and ceil_h then
+        local eligible_height = (ceil_h - floor_h >= 143.5)
+        local function find_card_wall(dir, line)
+          for _,w in ipairs(effective_card) do
+            if w.dir == dir and type(w.outside) == "number" and
+               math.abs(w.outside - line) <= 0.5 and
+               w.z1 <= floor_h + 0.5 and w.z2 >= ceil_h - 0.5 then
+              return w
+            end
+          end
+        end
+        -- Two cardinal outer borders of the half (edge windows).
+        for _,dir in ipairs(diagonal_outer_dirs(S) or {}) do
+          local line = story_cell_wall_line(S, dir)
+          local u1, u2 = story_cell_u_span(S, dir)
+          local w = find_card_wall(dir, line)
+          if not w then
+            w = synth_card_wall(dir, line, math.min(u1, u2), math.max(u1, u2),
+                                floor_h, ceil_h, R, rctx)
+          end
+          if eligible_height and C.edge_window_eligible(rctx, cell, dir) then
+            local a, b = math.max(w.u1, u1), math.min(w.u2, u2)
+            if b - a >= 112 then
+              local ca, cb = a + 8, b - 8
+              if cb - ca >= 64 and
+                 not story_overlap_any(shell.openings, dir, line, ca, cb) and
+                 not story_overlap_any(shell.doors, dir, line, ca, cb) and
+                 not story_overlap_any(shell.stair_cuts, dir, line, ca, cb) then
+                candidates[#candidates + 1] = {
+                  dir = dir, line = line, u1 = ca, u2 = cb,
+                  cell = cell, room = R, rctx = rctx, wall = w,
+                  z = floor_h, floor_h = floor_h, ceil_h = ceil_h,
+                  material = w.material or (rctx.materials and rctx.materials.wall),
+                }
+              end
+            end
+          end
+        end
+        -- Diagonal split side (45-degree diagonal window).
+        local split_dir = diagonal_split_dir(S)
+        if split_dir then
+          local N = ctx and ctx:neighbor(S, split_dir, nil) or nil
+          local Ncell = N and ctx:cell_of_seed(N) or nil
+          local internal = Ncell and (Ncell == cell or Ncell.room == R)
+          if not internal then
+            local ax, ay, bx, by, len = diagonal_axis(S)
+            if ax then
+              local line = diagonal_line(S, split_dir)
+              local dsource
+              for _,dw in ipairs(diag_descs) do
+                if dw.dir == split_dir and math.abs(dw.line - line) <= 0.5 then
+                  dsource = dw
+                  break
+                end
+              end
+              local z1 = dsource and type(dsource.z1) == "number" and dsource.z1 or floor_h
+              local z2 = dsource and type(dsource.z2) == "number" and dsource.z2 or ceil_h
+              local wa, wb = 0, len
+              if dsource then
+                used_diag_desc[dsource] = true
+                local t1 = diagonal_projection(ax, ay, bx, by, dsource.x1, dsource.y1)
+                local t2 = diagonal_projection(ax, ay, bx, by, dsource.x2, dsource.y2)
+                if t1 > t2 then t1, t2 = t2, t1 end
+                wa, wb = math.max(0, t1), math.min(len, t2)
+                if wb - wa < 1 then wa, wb = 0, len end
+              end
+              local dw = {
+                diagonal = true, dir = split_dir, line = line,
+                cell = cell, room = R, seed = S,
+                ax = ax, ay = ay, bx = bx, by = by, length = len,
+                angle = diagonal_angle(ax, ay, bx, by),
+                u1 = wa, u2 = wb, z1 = z1, z2 = z2,
+                material = dsource and dsource.material or
+                  (rctx.materials and rctx.materials.wall) or "wall",
+                plain = dsource and dsource.plain,
+                key = dsource and dsource.key or
+                  ("synthdiag:" .. split_dir .. ":" .. line .. ":" .. floor_h),
+                source = dsource, synthetic = not dsource,
+                cuts = {},
+              }
+              diag_plans[#diag_plans + 1] = dw
+              if eligible_height and
+                 z1 <= floor_h + 0.5 and z2 >= ceil_h - 0.5 and
+                 C.edge_window_eligible(rctx, cell, split_dir) then
+                local a, b = wa, wb
+                if b - a >= 112 then
+                  local ca, cb = a + 8, b - 8
+                  if cb - ca >= 64 and
+                     not story_overlap_any(shell.openings, split_dir, line, ca, cb) and
+                     not story_overlap_any(shell.doors, split_dir, line, ca, cb) and
+                     not story_overlap_any(shell.stair_cuts, split_dir, line, ca, cb) then
+                    local px1, py1 = diagonal_point(ax, ay, bx, by, len, ca)
+                    local px2, py2 = diagonal_point(ax, ay, bx, by, len, cb)
+                    candidates[#candidates + 1] = {
+                      diagonal = true, dir = split_dir, line = line,
+                      u1 = ca, u2 = cb,
+                      cell = cell, room = R, rctx = rctx, wall = dw,
+                      diag_wall = dw, z = floor_h,
+                      floor_h = floor_h, ceil_h = ceil_h,
+                      material = dw.material,
+                      x1 = px1, y1 = py1, x2 = px2, y2 = py2,
+                      length = cb - ca, angle = dw.angle,
+                    }
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  -- Preserve any explicit diagonal wall descriptors not matched to a cell
+  -- (e.g. boundary runs supplied directly by a synthetic fixture).
+  for _,desc in ipairs(diag_descs) do
+    if not used_diag_desc[desc] then
+      local dx, dy = desc.x2 - desc.x1, desc.y2 - desc.y1
+      local len = math.sqrt(dx * dx + dy * dy)
+      if len > 0.001 then
+        diag_plans[#diag_plans + 1] = {
+          diagonal = true, dir = desc.dir, line = desc.line,
+          room = desc.room, seed = desc.seed,
+          ax = desc.x1, ay = desc.y1, bx = desc.x2, by = desc.y2,
+          length = len, angle = diagonal_angle(desc.x1, desc.y1, desc.x2, desc.y2),
+          u1 = desc.u1, u2 = desc.u2, z1 = desc.z1, z2 = desc.z2,
+          material = desc.material, plain = desc.plain,
+          key = desc.key or ("diagwall:" .. desc.dir .. ":" .. desc.line),
+          source = desc, synthetic = false, cuts = {},
+        }
+      end
     end
   end
   table.sort(candidates, function(a, b)
@@ -899,11 +1274,12 @@ function C.plan_shell(LEVEL, ctx, shell)
   for _,cand in ipairs(candidates) do
     local reqs = {
       kind = "window",
-      where = "edge",
+      where = cand.diagonal and "diagonal" or "edge",
       seed_w = 1,
       group = story_window_group(LEVEL, cand.rctx, cand.cell),
       height = math.max(128, cand.ceil_h - cand.floor_h),
     }
+    if cand.diagonal then reqs.seed_h = 1 end
     local def = Fab_pick(LEVEL, reqs, "none_ok")
     if not def and reqs.group then
       reqs.group = nil
@@ -914,14 +1290,19 @@ function C.plan_shell(LEVEL, ctx, shell)
       cand.deep = type(def.deep) == "number" and def.deep or 16
       cand.over = type(def.over) == "number" and def.over or 16
       windows[#windows + 1] = cand
-      cuts[cand.wall] = cuts[cand.wall] or {}
-      table.insert(cuts[cand.wall], {a = cand.u1, b = cand.u2, z = cand.floor_h})
+      if cand.diagonal and cand.diag_wall then
+        local dw = cand.diag_wall
+        dw.cuts[#dw.cuts + 1] = { a = cand.u1, b = cand.u2, z = cand.floor_h }
+      else
+        cuts[cand.wall] = cuts[cand.wall] or {}
+        table.insert(cuts[cand.wall], {a = cand.u1, b = cand.u2, z = cand.floor_h})
+      end
     end
   end
 
-  if next(cuts) then
+  if next(cuts) or #diag_descs > 0 or synthetic_card_added then
     local out_walls = {}
-    for _,w in ipairs(walls) do
+    for _,w in ipairs(effective_card) do
       local list = cuts[w]
       if not list then
         out_walls[#out_walls + 1] = w
@@ -956,6 +1337,47 @@ function C.plan_shell(LEVEL, ctx, shell)
     end
     plan.cut_walls = out_walls
   end
+
+  -- Cut diagonal wall runs around their windows; residual jambs and taller
+  -- lintels keep the 45-degree boundary sealed.
+  local diag_out = {}
+  for _,dw in ipairs(diag_plans) do
+    local function add_diag_piece(a, b, z1, z2)
+      if b <= a + 0.01 or z2 <= z1 + 0.01 then return end
+      local x1, y1 = diagonal_point(dw.ax, dw.ay, dw.bx, dw.by, dw.length, a)
+      local x2, y2 = diagonal_point(dw.ax, dw.ay, dw.bx, dw.by, dw.length, b)
+      diag_out[#diag_out + 1] = {
+        diagonal = true, dir = dw.dir, line = dw.line, room = dw.room,
+        seed = dw.seed, ax = dw.ax, ay = dw.ay, bx = dw.bx, by = dw.by,
+        axis_length = dw.length, angle = dw.angle,
+        u1 = a, u2 = b, length = b - a,
+        x1 = x1, y1 = y1, x2 = x2, y2 = y2,
+        z1 = z1, z2 = z2, material = dw.material, plain = dw.plain,
+        key = tostring(dw.key) .. ":" .. z1 .. ":" .. z2 .. ":" .. #diag_out,
+      }
+    end
+    local list = dw.cuts
+    if #list == 0 then
+      add_diag_piece(dw.u1, dw.u2, dw.z1, dw.z2)
+    else
+      table.sort(list, function(a, b) return a.a < b.a end)
+      local cursor = dw.u1
+      for _,cut in ipairs(list) do
+        if cursor < cut.a - 0.01 then
+          add_diag_piece(cursor, cut.a, dw.z1, dw.z2)
+        end
+        local top = cut.z + 144
+        if dw.z2 > top + 0.5 then
+          add_diag_piece(cut.a, cut.b, math.max(dw.z1, top), dw.z2)
+        end
+        cursor = math.max(cursor, cut.b)
+      end
+      if cursor < dw.u2 - 0.01 then
+        add_diag_piece(cursor, dw.u2, dw.z1, dw.z2)
+      end
+    end
+  end
+  plan.diagonal_walls = diag_out
   plan.windows = windows
 
   -- Door frames: only 192-wide story door links get the shared arch prefab.
@@ -1164,7 +1586,76 @@ function C.plan_shell(LEVEL, ctx, shell)
   return plan
 end
 
+-- 45-degree box transform for a diagonal wall strip. Local +X follows the
+-- diagonal run endpoints (x1,y1)->(x2,y2), local +Y points into the story
+-- half (prefab front convention), and local Y spans [-over, +deep] around
+-- the wall centerline. Works with arbitrary rotation in Trans.apply_xy.
+local function diagonal_strip_transform(x1, y1, x2, y2, z, angle, length,
+                                         deep, over, extra)
+  local dx, dy = x2 - x1, y2 - y1
+  local seg = math.sqrt(dx * dx + dy * dy)
+  if seg < 0.001 then return nil end
+  if type(length) ~= "number" or length <= 0 then length = seg end
+  if type(angle) ~= "number" then angle = diagonal_angle(x1, y1, x2, y2) end
+  local rad = angle * math.pi / 180
+  -- local +Y direction after rotation = (-sin, cos)
+  local nx, ny = -math.sin(rad), math.cos(rad)
+  local add_x = x1 - nx * over
+  local add_y = y1 - ny * over
+  local T = {
+    add_x = add_x, add_y = add_y, add_z = z,
+    rotate = angle,
+    fitted_x = length, fitted_y = deep + over,
+    diagonal = true,
+  }
+  if type(extra) == "table" then
+    for k, v in pairs(extra) do T[k] = v end
+  end
+  -- Bounding box of the rotated strip corners (metadata for placement).
+  local cx, cy = math.cos(rad), math.sin(rad)
+  local minx, miny, maxx, maxy
+  local function corner(lx, ly)
+    return add_x + lx * cx - ly * cy, add_y + lx * cy + ly * cx
+  end
+  local corners = {
+    { corner(0, 0) }, { corner(length, 0) },
+    { corner(length, deep + over) }, { corner(0, deep + over) },
+  }
+  for _, p in ipairs(corners) do
+    local px, py = p[1], p[2]
+    if not minx or px < minx then minx = px end
+    if not maxx or px > maxx then maxx = px end
+    if not miny or py < miny then miny = py end
+    if not maxy or py > maxy then maxy = py end
+  end
+  T.bbox = { x1 = minx, y1 = miny, x2 = maxx, y2 = maxy }
+  T.x1, T.y1, T.x2, T.y2 = x1, y1, x2, y2
+  return T
+end
+
+function C.diagonal_window_transform(win)
+  local x1, y1, x2, y2, z = win.x1, win.y1, win.x2, win.y2, win.z
+  if type(x1) ~= "number" or type(y1) ~= "number" or
+     type(x2) ~= "number" or type(y2) ~= "number" or
+     type(z) ~= "number" then
+    return nil
+  end
+  local deep = tonumber(win.deep) or 16
+  local over = tonumber(win.over) or 16
+  if deep <= 0 then deep = 16 end
+  if over <= 0 then over = 16 end
+  return diagonal_strip_transform(x1, y1, x2, y2, z, win.angle,
+                                  win.length, deep, over, {
+    dir = win.dir, line = win.line,
+    diagonal_dir = win.dir,
+    diagonal_run = true,
+  })
+end
+
 function C.window_transform(win)
+  if win and win.diagonal then
+    return C.diagonal_window_transform(win)
+  end
   if type(Trans) ~= "table" or type(Trans.box_transform) ~= "function" then
     return nil
   end
@@ -1320,6 +1811,51 @@ function C.render_openings(LEVEL, ctx, shell, plan)
       local skin = story_prefab_skin(fr.rctx, fr.material, prefix)
       Fabricate(LEVEL, fr.room, fr.def, T, { skin })
       stats.arch_frames = stats.arch_frames + 1
+    end
+  end
+  return plan
+end
+
+-- Rotated slab transform for a diagonal wall run piece (jambs/lintels and
+-- un-windowed diagonal boundaries). Centered on the chord with 16 backing.
+function C.diagonal_wall_transform(piece, thickness)
+  if type(piece) ~= "table" or piece.diagonal ~= true then return nil end
+  local x1, y1, x2, y2, z = piece.x1, piece.y1, piece.x2, piece.y2, piece.z1
+  if type(x1) ~= "number" or type(y1) ~= "number" or
+     type(x2) ~= "number" or type(y2) ~= "number" or
+     type(z) ~= "number" or type(piece.z2) ~= "number" then
+    return nil
+  end
+  thickness = tonumber(thickness) or tonumber(piece.thickness) or 16
+  if thickness <= 0 then thickness = 16 end
+  local over = thickness / 2
+  local T = diagonal_strip_transform(x1, y1, x2, y2, z, piece.angle,
+                                     piece.length, thickness - over, over, {
+    diagonal_wall = true, dir = piece.dir, line = piece.line,
+  })
+  if not T then return nil end
+  T.fitted_z = piece.z2 - piece.z1
+  T.z1, T.z2 = piece.z1, piece.z2
+  return T
+end
+
+-- Emit diagonal wall pieces through the shared TAK4_GEOMETRY.slab/material
+-- path (rotated boxes) once per plan.
+function C.render_diagonal_walls(LEVEL, ctx, plan)
+  if type(plan) ~= "table" or plan._diagonal_walls_emitted then return plan end
+  plan._diagonal_walls_emitted = true
+  local list = plan.diagonal_walls
+  if type(list) ~= "table" or #list == 0 then return plan end
+  if type(TAK4_GEOMETRY) ~= "table" or type(TAK4_GEOMETRY.slab) ~= "function" then
+    return plan
+  end
+  local prefix = story_wall_prefix(LEVEL)
+  for _,piece in ipairs(list) do
+    local T = C.diagonal_wall_transform(piece)
+    if T then
+      local mat = piece.material or
+        (ctx and ctx.materials and ctx.materials.wall) or "wall"
+      TAK4_GEOMETRY.slab(LEVEL, T, mat, prefix .. "wall1", prefix .. "wall1")
     end
   end
   return plan
@@ -1514,9 +2050,9 @@ function C.room_guards(LEVEL, R)
   local edges = R.story_edges and R.story_edges.floor
   if type(edges) == "table" then
     for dir, byline in pairs(edges) do
-      if type(byline) == "table" then
+      if type(byline) == "table" and (dir == 2 or dir == 4 or dir == 6 or dir == 8) then
         for line, bucket in pairs(byline) do
-          if type(bucket) == "table" then
+          if type(bucket) == "table" and not bucket.diagonal then
             for _, op in ipairs(bucket.openings or {}) do
               if type(op) == "table" then
                 su_wall_side_guards(R, out, "opening", dir, line,
@@ -2033,7 +2569,9 @@ local function su_plan_trim(LEVEL, ctx, chunk, plan, guards)
   if not bx1 then return end
   local cx, cy = (bx1 + bx2) / 2, (by1 + by2) / 2
   local dirs = {}
-  for dir in pairs(edges) do dirs[#dirs + 1] = dir end
+  for dir in pairs(edges) do
+    if dir == 2 or dir == 4 or dir == 6 or dir == 8 then dirs[#dirs + 1] = dir end
+  end
   table.sort(dirs)
   for _, dir in ipairs(dirs) do
     local byline = edges[dir]
@@ -2043,7 +2581,7 @@ local function su_plan_trim(LEVEL, ctx, chunk, plan, guards)
       table.sort(lines)
       for _, line in ipairs(lines) do
         local bucket = byline[line]
-        if type(bucket) == "table" and type(bucket.runs) == "table" then
+        if type(bucket) == "table" and not bucket.diagonal and type(bucket.runs) == "table" then
           local horizontal = dir == 2 or dir == 8
           local sign
           if horizontal then
@@ -2450,6 +2988,9 @@ function C.render_chunk(LEVEL, chunk, ctx)
         if type(walls) == "table" and #walls > 0 and
            TAK4_GEOMETRY and TAK4_GEOMETRY.build_walls then
           TAK4_GEOMETRY.build_walls(LEVEL, ctx:area_view(), walls)
+        end
+        if plan and C.render_diagonal_walls then
+          C.render_diagonal_walls(LEVEL, ctx, plan)
         end
         if shell and C.render_openings then
           C.render_openings(LEVEL, ctx, shell, plan)

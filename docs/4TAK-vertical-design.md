@@ -90,8 +90,10 @@ slab and staircase have separate reservations without walkable room cells.
 The planner tests all four orientations for a 2x2 entry room, a 2x4 stair
 and apron, and an optional adjoining 2x2 room. The stair climbs 12 steps
 of 16 units over 288 units, leaving 224 for the approach. Both the stair
-and internal doorway are 192 wide. `LEVEL.storeys` records upper rooms and
-links. Navigation counts upper room nodes separately from stair nodes.
+and internal doorway are 192 wide. Canonical `LEVEL.story_rooms` holds base
+(surface story 0) and upper story rooms; `LEVEL.storeys` records links,
+towers and the deprecated upper-only `rooms` compatibility view. Navigation
+counts upper room nodes separately from stair nodes.
 
 Every eligible room/site may become an independent tower; there is no
 configured tower-count limit. Tower count is separate from `tak4_storeys`
@@ -223,6 +225,9 @@ room clusters, not as isolated-room fallbacks.
 - Validate all registered spans after vertical construction, with one summary
   line in the generation log.
 - Preserve the existing geometry and horizontal topology.
+- Landed story-room data foundation (stage A): canonical `LEVEL.story_rooms`
+  with signed `story_index`, separate ground datum, explicit slab/roof
+  ownership and empty story-local chunk/edge containers; geometry unchanged.
 
 ### 2. Variable-pitch upper plates - landed
 

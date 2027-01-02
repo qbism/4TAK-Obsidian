@@ -119,14 +119,12 @@
 
 ROOM_CLASS = {}
 
-function ROOM_CLASS.new(LEVEL)
-  local id = alloc_id(LEVEL, "room")
-
-  local R =
+-- Baseline record shape shared by base rooms and story rooms. Every call
+-- returns fresh tables/counters; identity and story fields are set by the
+-- caller.
+function ROOM_CLASS.new_record()
+  return
   {
-    id                 = id,
-    name               = string.format("ROOM_%d", id),
-
     svolume            = 0,
     total_inner_points = 0,
     num_windows        = 0,
@@ -153,6 +151,11 @@ function ROOM_CLASS.new(LEVEL)
     floor_chunks       = {},
     ceil_chunks        = {},
     liquid_chunks      = {},
+
+    -- Story-local renderer/prefab context containers. They are empty until
+    -- the story-local renderer populates them; never global SEEDS lookups.
+    story_chunks       = { floor = {}, ceil = {}, liquid = {} },
+    story_edges        = { floor = {}, ceil = {} },
 
     closets            = {},
     stairs             = {},
@@ -181,9 +184,28 @@ function ROOM_CLASS.new(LEVEL)
 
     scenic_fences      = {},
   }
+end
 
+function ROOM_CLASS.new(LEVEL)
+  local id = alloc_id(LEVEL, "room")
+  local R = ROOM_CLASS.new_record()
+  R.id = id
+  R.name = string.format("ROOM_%d", id)
   table.set_class(R, ROOM_CLASS)
   table.insert(LEVEL.rooms, R)
+  return R
+end
+
+-- Story/gallery room factory: same baseline shape and safe ROOM_CLASS methods
+-- as a base room, but never inserted into LEVEL.rooms and never consumes a
+-- ROOM_n id. The caller registers the record in the canonical
+-- LEVEL.story_rooms collection (and the deprecated LEVEL.storeys.rooms view).
+function ROOM_CLASS.new_story_record(LEVEL, opts)
+  opts = opts or {}
+  local R = ROOM_CLASS.new_record()
+  R.id = assert(opts.id, "story record requires an id")
+  R.name = assert(opts.name, "story record requires a name")
+  table.set_class(R, ROOM_CLASS)
   return R
 end
 

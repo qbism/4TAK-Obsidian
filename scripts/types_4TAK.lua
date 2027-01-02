@@ -75,9 +75,30 @@
 ---@field is_natural_park? boolean
 ---@field is_porch? boolean
 
+-- Story-room metadata is carried by both base ROOM records (surface story,
+-- story_index = 0) and upper STOREY_ROOM records in the unified
+-- LEVEL.story_rooms collection. Base rooms are the same objects as
+-- LEVEL.rooms; upper rooms are not in LEVEL.rooms.
+---@class STORY_CHUNKS
+---@field floor table[] Story-local floor chunks (empty until stage B).
+---@field ceil table[] Story-local ceiling chunks (empty until stage B).
+---@field liquid table[] Story-local liquid chunks (empty until stage B).
+
+---@class STORY_EDGES
+---@field floor table<integer,table<number,table>> Story-local floor edges keyed by direction then line.
+---@field ceil table<integer,table<number,table>> Story-local ceiling edges keyed by direction then line.
+
 ---@class ROOM
 ---@field id integer
 ---@field name string
+---@field story_index? integer Signed story index: 0 surface, positive upper, negative below.
+---@field floor_h? number Story floor Z (base rooms derive from areas).
+---@field ceil_h? number Story ceiling/roof Z (base rooms derive from areas).
+---@field ground_datum? number Ground/surface datum Z of the room's stack, never derived from story_index.
+---@field slab_owner? ROOM|STOREY_ROOM|STOREY_LINK Owner of the floor slab under this story.
+---@field roof_owner? ROOM|STOREY_ROOM|STOREY_LINK Owner of the ceiling/roof over this story.
+---@field story_chunks? STORY_CHUNKS Story-local chunk context containers.
+---@field story_edges? STORY_EDGES Story-local edge context containers.
 ---@field is_dead? boolean
 ---@field is_hallway? boolean
 ---@field is_outdoor? boolean
@@ -147,17 +168,25 @@
 ---@field room ROOM|STOREY_ROOM
 ---@field floor_h number
 ---@field ceil_h number
+---@field slab_owner ROOM|STOREY_ROOM|STOREY_LINK Owner of the slab under this cell.
+---@field roof_owner ROOM|STOREY_ROOM|STOREY_LINK Owner of the ceiling/roof over this cell.
 ---@field area AREA
 ---@field seed SEED
 ---@field space? TAK4_SPACE
 
 ---@class STOREY_ROOM
----@field id integer
----@field name string
----@field level integer
+---@field id integer Stable STOREY_ROOM_N numeric identity (not a ROOM_n id).
+---@field name string STOREY_ROOM_N.
+---@field level integer 1-based story level within the tower (compat).
+---@field story_index integer Signed story index: +1 first upper floor, etc.
+---@field ground_datum number Tower/base datum Z, stored independently of story_index.
 ---@field cells STOREY_CELL[]
 ---@field floor_h number
 ---@field ceil_h number
+---@field slab_owner ROOM|STOREY_ROOM|STOREY_LINK Owner of this story's floor slab (self for storey rooms).
+---@field roof_owner ROOM|STOREY_ROOM|STOREY_LINK Owner of the ceiling/roof over this story (next slab, annex roof or host).
+---@field story_chunks STORY_CHUNKS Story-local chunk context containers (empty until stage B).
+---@field story_edges STORY_EDGES Story-local edge context containers keyed by direction/line (empty until stage B).
 ---@field host? ROOM
 ---@field tower? STOREY_TOWER
 ---@field is_story_room boolean
@@ -172,6 +201,9 @@
 ---@field big_spots table[]
 ---@field entry_spots table[]
 ---@field important_spots table[]
+---@field floor_chunks table[] ROOM_CLASS placeholder (story renderer uses story_chunks).
+---@field ceil_chunks table[] ROOM_CLASS placeholder (story renderer uses story_chunks).
+---@field liquid_chunks table[]
 ---@field exposure? TAK4_EXPOSURE
 ---@field cell_count? integer
 ---@field has_open_edges? boolean
@@ -183,6 +215,8 @@
 ---@field kind string "stair"|"door"|"bridge"|"crossing"
 ---@field from? ROOM|STOREY_ROOM
 ---@field to? ROOM|STOREY_ROOM
+---@field slab_owner? ROOM|STOREY_ROOM|STOREY_LINK Bridge/crossing self-ownership of its deck/slab.
+---@field roof_owner? ROOM|STOREY_ROOM|STOREY_LINK Bridge/crossing self-ownership of its roof.
 ---@field id? integer
 ---@field width? number
 ---@field dir? integer
@@ -220,10 +254,16 @@
 ---@field exit_room? STOREY_ROOM
 
 ---@class LEVEL_STOREYS
----@field rooms STOREY_ROOM[]
+---@field rooms STOREY_ROOM[] Deprecated upper-only view; same refs as upper entries of LEVEL.story_rooms.
 ---@field links STOREY_LINK[]
 ---@field towers STOREY_TOWER[]
 ---@field bridges? STOREY_LINK[]
+
+-- Canonical unified collection: LEVEL.story_rooms is ROOM[]|STOREY_ROOM[].
+-- Base ROOM records (story_index 0) are the same objects as LEVEL.rooms;
+-- upper STOREY_ROOM records (story_index > 0) are the same objects as
+-- LEVEL.storeys.rooms. The collection is synchronized idempotently by
+-- TAK4_ROOMS.sync_story_collection(LEVEL) during vertical build/index.
 
 ---@class MEZZANINE
 ---@field id integer

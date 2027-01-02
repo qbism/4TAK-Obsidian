@@ -35,7 +35,7 @@ lua tools/4TAKbrush/test_city.lua
 
 | Test | Covers |
 | --- | --- |
-| `test_vertical.lua` | Base vs `area_at(z)` ownership, `space_at`, `spaces_in`, diagonal seed `.top`, explicit span-area precedence, edge window elevation and legacy edge fallback. |
+| `test_vertical.lua` | Base vs `area_at(z)` ownership, `space_at`, `spaces_in`, diagonal seed `.top`, explicit span-area precedence, edge window elevation and legacy edge fallback; story-room data model: canonical `LEVEL.story_rooms` base+story refs/no duplicates, signed `story_index` including negative helper/datum, surface story 0, floor/ceil/ownership fields, story-local `story_chunks`/`story_edges`, deprecated `LEVEL.storeys.rooms` alias refs. |
 | `test_bridges.lua` | Tower bridge planning on both axes, equal-level and stair-bridge rises (16/128/192), gallery-edge expanded bounds, and rejection of locked/blocked/overlapping/obstructed/low spans. |
 | `test_city.lua` | City structural wall texture (`e3u1/window4_1`) face-content override for solid brushes only. |
 

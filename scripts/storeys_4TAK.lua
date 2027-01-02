@@ -317,6 +317,99 @@ local function switchback(LEVEL,plate,stair)
   for i=1,6 do node(b,156-i*24,96+i*16) end
 end
 
+local function fallback_story_record(id, name)
+  -- Used only by standalone harnesses that load storeys_4TAK.lua without
+  -- room.lua; production uses ROOM_CLASS.new_story_record.
+  return {
+    id=id, name=name, svolume=0, total_inner_points=0, num_windows=0,
+    need_teleports=0, used_chunks=0, hazard_health=0,
+    areas={}, seeds={}, conns={}, internal_conns={}, temp_areas={},
+    goals={}, teleporters={}, weapons={}, items={}, closet_items={},
+    mon_spots={}, item_spots={}, big_spots={}, entry_spots={}, important_spots={},
+    floor_chunks={}, ceil_chunks={}, liquid_chunks={},
+    closets={}, stairs={}, joiners={}, pieces={}, cages={}, traps={}, triggers={},
+    aversions={}, floor_mats={}, ceil_mats={}, floor_groups={}, ceil_groups={},
+    solid_ents={}, exclusions={}, avoid_mons={}, locked_fences={},
+    scenic_fences={},
+  }
+end
+
+-- Create an ordinary ROOM_CLASS-compatible story/gallery room record and
+-- register it in the canonical LEVEL.story_rooms collection. The deprecated
+-- LEVEL.storeys.rooms array receives the same object reference only.
+function V.new_story_room(LEVEL, graph, tower, opts)
+  opts = opts or {}
+  local level = opts.level or 1
+  local id = opts.id or (#graph.rooms + 1)
+  local name = opts.name or ("STOREY_ROOM_" .. id)
+  if TAK4_ROOMS and TAK4_ROOMS.sync_story_collection then
+    TAK4_ROOMS.sync_story_collection(LEVEL)
+  end
+  if type(LEVEL.story_rooms) ~= "table" then LEVEL.story_rooms = {} end
+  local room
+  if ROOM_CLASS and ROOM_CLASS.new_story_record then
+    room = ROOM_CLASS.new_story_record(LEVEL, {id=id, name=name})
+  else
+    room = fallback_story_record(id, name)
+  end
+  local ground_datum = opts.ground_datum
+  if ground_datum == nil and tower then ground_datum = tower.base end
+  local story_index = opts.story_index
+  if story_index == nil then story_index = level end
+  local host = opts.host
+  if TAK4_ROOMS and TAK4_ROOMS.set_story_fields then
+    TAK4_ROOMS.set_story_fields(room, {
+      story_index = story_index,
+      floor_h = opts.floor_h,
+      ceil_h = opts.ceil_h,
+      ground_datum = ground_datum,
+      slab_owner = room,
+      roof_owner = host or room,
+    })
+  else
+    room.story_index = story_index
+    room.floor_h = opts.floor_h
+    room.ceil_h = opts.ceil_h
+    room.ground_datum = ground_datum
+    room.slab_owner = room
+    room.roof_owner = host or room
+    room.story_chunks = room.story_chunks or { floor={}, ceil={}, liquid={} }
+    room.story_edges = room.story_edges or { floor={}, ceil={} }
+  end
+  room.level = level
+  room.cells = {}
+  room.host = host
+  room.tower = tower
+  room.is_story_room = true
+  if opts.annex then room.annex = true end
+  table.insert(LEVEL.story_rooms, room)
+  graph.rooms[id] = room
+  if tower then table.insert(tower.rooms, room) end
+  return room
+end
+
+local function refresh_room_story_ownership(room)
+  if type(room) ~= "table" then return end
+  if room.slab_owner == nil then room.slab_owner = room end
+  local roof_owner
+  for _,cell in ipairs(room.cells or {}) do
+    if cell.slab_owner == nil then cell.slab_owner = room end
+    local owner = cell.roof_owner
+    if owner == nil then owner = room.host or room end
+    cell.roof_owner = owner
+    if roof_owner == nil then roof_owner = owner end
+  end
+  if roof_owner ~= nil then room.roof_owner = roof_owner end
+end
+
+-- Summary room-level roof_owner uses the first cell owner if a room ever
+-- spans mixed ceilings; cells carry the exact per-cell ownership.
+function V.refresh_story_ownership(tower)
+  if type(tower) == "table" and type(tower.rooms) == "table" then
+    for _,room in ipairs(tower.rooms) do refresh_room_story_ownership(room) end
+  end
+end
+
 function V.build(LEVEL, SEEDS, plate, plan, material)
   local A = plan.A
   local lower, upper, roof = plan.base, plate.floor_h, plan.top
@@ -331,36 +424,36 @@ function V.build(LEVEL, SEEDS, plate, plan, material)
   local mid = across_x and (x+X)/2 or (y+Y)/2
   local function axis(px,py) return across_x and px or py end
   local graph = LEVEL.storeys or {rooms={}, links={}, towers={}}
+  graph.rooms = graph.rooms or {}
   graph.towers = graph.towers or {}
   LEVEL.storeys = graph
+  if TAK4_ROOMS and TAK4_ROOMS.sync_story_collection then
+    TAK4_ROOMS.sync_story_collection(LEVEL)
+  end
   local level = plan.level
   local tower = plan.tower
-  local function new_room()
-    local id = #graph.rooms+1
-    -- Baseline story-room contract metadata: safe empty room-facing fields
-    -- so shared consumers never special-case missing tables. Gameplay,
-    -- movement, geometry and budgets are unchanged until parity lands;
-    -- TAK4_ROOMS.refresh_room() fills exposure/cell_count/svolume later.
-    local room = {id=id, name="STOREY_ROOM_"..id, level=level, cells={},
-                  floor_h=upper, ceil_h=roof, host=A.room, tower=tower,
-                  is_story_room=true, svolume=0,
-                  areas={}, conns={}, goals={}, stairs={},
-                  mon_spots={}, item_spots={}, big_spots={},
-                  entry_spots={}, important_spots={}}
-    graph.rooms[id] = room
-    if tower then table.insert(tower.rooms,room) end
-    return room
+  local ground_datum = (tower and tower.base) or plan.ground_datum or plan.base
+  local function new_room(opts)
+    return V.new_story_room(LEVEL, graph, tower, {
+      level = level,
+      floor_h = upper,
+      ceil_h = roof,
+      ground_datum = ground_datum,
+      host = A.room,
+      annex = opts and opts.annex,
+    })
   end
   local entry = new_room()
   local wing = plan.wing and new_room()
-  local annex_room = plan.annex and new_room()
-  if annex_room then annex_room.annex = true end
+  local annex_room = plan.annex and new_room({annex=true})
   plate.name,plate.entry = "STOREY_"..plate.id,entry
   local cell_room = {}
-  local function register(S,sz,owner,ceiling)
+  local function register(S,sz,owner,ceiling,slab_owner,roof_owner)
     local floor = upper + (sz-level)*V.pitch
     local cell = {sx=S.sx, sy=S.sy, sz=sz, room=owner, floor_h=floor,
-                  ceil_h=ceiling, area=A, seed=S}
+                  ceil_h=ceiling, area=A, seed=S,
+                  slab_owner=slab_owner or owner,
+                  roof_owner=roof_owner}
     S:add_z_span({z1=floor,z2=ceiling, floor_h=floor, kind="room",
                   name=owner.name,owner=owner,cell=cell})
     assert(S:storey_at(floor)==cell)
@@ -378,10 +471,18 @@ function V.build(LEVEL, SEEDS, plate, plan, material)
       end
       cell_room[S] = room
       if level == 1 and S.area == A then
-        register(S,0,A.room,plate.slab_bottom)
+        register(S,0,A.room,plate.slab_bottom,A.room,room)
       end
       S:add_z_span({z1=plate.slab_bottom,z2=upper,kind="slab",owner=room,name=room.name})
-      table.insert(room.cells,register(S,level,room,roof))
+      -- This story's floor slab is the ceiling/roof of the cell below it.
+      for _,sp in ipairs(S.z_spans or {}) do
+        if sp.kind == "room" and sp.cell and sp.cell.room ~= room and
+           math.abs((sp.cell.ceil_h or sp.z2) - plate.slab_bottom) < 0.5 then
+          sp.cell.roof_owner = room
+        end
+      end
+      local cell = register(S,level,room,roof,room,A.room)
+      table.insert(room.cells,cell)
       table.insert(plate.seeds,S)
       S.must_walk = true
     end
@@ -397,12 +498,16 @@ function V.build(LEVEL, SEEDS, plate, plan, material)
         local S = cell.seed
         S:add_z_span({z1=roof,z2=roof+V.slab,kind="slab",
                       owner=annex_room,name=annex_room.name.." roof"})
+        cell.roof_owner = annex_room
       end
       local T = Trans.box_transform(ax1,ay1,ax2,ay2,roof,2)
       T.fitted_z = V.slab
       TAK4_GEOMETRY.slab(LEVEL,T,material,A.floor_mat or material,A.ceil_mat or material)
     end
   end
+  refresh_room_story_ownership(entry)
+  if wing then refresh_room_story_ownership(wing) end
+  if annex_room then refresh_room_story_ownership(annex_room) end
   plate.room_at = function(px,py)
     local S = Seed_from_coord(px,py,SEEDS)
     return assert(S:storey_at(upper),"missing upper cell").room
@@ -730,6 +835,7 @@ function V.build_bridges(LEVEL,SEEDS,bridges)
     do
       b.id = #graph.bridges+1
       b.from,b.to = from_room,to_room
+      b.slab_owner,b.roof_owner = b,b
       table.insert(graph.bridges,b)
       table.insert(graph.links,b)
       local axis,u,z,bd = b.axis,b.u,b.z,b.boundary
@@ -850,8 +956,12 @@ end
 function V.construct(LEVEL,SEEDS,host,plan)
   plan.floors = V.floor_count(plan)
   local graph = LEVEL.storeys or {rooms={}, links={}, towers={}}
+  graph.rooms = graph.rooms or {}
   graph.towers = graph.towers or {}
   LEVEL.storeys = graph
+  if TAK4_ROOMS and TAK4_ROOMS.sync_story_collection then
+    TAK4_ROOMS.sync_story_collection(LEVEL)
+  end
   local tower = {id=#graph.towers+1, host=host, host_name=host.name,
                  plan=plan, floors=plan.floors, base=plan.base, top=plan.top,
                  rooms={}, links={}}
@@ -861,6 +971,7 @@ function V.construct(LEVEL,SEEDS,host,plan)
     local p = table.copy(plan)
     p.level,p.previous,p.extra,p.full_top,p.tower = level,previous,plan.turn,plan.top,tower
     p.base = plan.base+(level-1)*V.pitch
+    p.ground_datum = plan.base
     p.core_rx1,p.core_ry1,p.core_rx2,p.core_ry2 = plan.rx1,plan.ry1,plan.rx2,plan.ry2
     p.annex = not not (plan.annex_levels and plan.annex_levels[level])
     p.annex_above = not not (plan.annex_levels and plan.annex_levels[level+1])
@@ -881,6 +992,7 @@ function V.construct(LEVEL,SEEDS,host,plan)
     previous = p.exit_room
   end
   tower.exit_room = previous
+  V.refresh_story_ownership(tower)
   gui.printf("4TAK tower: tower=%d host=%s floors=%d base=%d roof=%d\n",
     tower.id,host.name,plan.floors,plan.base,plan.top)
   return true
@@ -1012,6 +1124,7 @@ function V.cross(LEVEL,SEEDS)
 
     local c = best
     c.id = #LEVEL.tak4_crossings + 1
+    c.slab_owner,c.roof_owner = c,c
     table.insert(LEVEL.tak4_crossings,c)
     if LEVEL.storeys then table.insert(LEVEL.storeys.links,c) end
     local dx,dy = geom.delta(c.dir)

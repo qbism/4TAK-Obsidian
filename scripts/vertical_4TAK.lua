@@ -12,9 +12,12 @@
 --   2. TAK4_VERTICAL.index / get / space_at / area_at / spaces_in.
 --   3. SEED_CLASS elevation aliases (space_at, spaces_in, area_at).
 --   4. TAK4_ROOMS facade:
---      each_base, each_story, each, all, story_rooms, links, is_story_room,
---      exposure (with file-local seed lookup/classification helpers),
---      refresh_room, refresh_all, floor_of, queue_links.
+--      story collection/fields/containers (sync_story_collection,
+--      story_collection, upper_story_rooms, set_story_index/fields,
+--      story_chunks/story_edges), each_base, each_story, each, all,
+--      story_rooms, links, is_story_room, exposure (with file-local seed
+--      lookup/classification helpers), refresh_room, refresh_all, floor_of,
+--      queue_links.
 --
 -- Private helpers stay local to this file; public names are module-prefixed.
 -- See docs/4TAK-data-contracts.md and scripts/types_4TAK.lua for the record
@@ -104,6 +107,11 @@ function TAK4_VERTICAL.index(LEVEL,SEEDS)
     -- Keep the active seed grid on the level so facade queries
     -- (TAK4_ROOMS.exposure) never depend on a global SEEDS lookup.
     LEVEL.tak4_seeds = SEEDS
+    -- Ensure the canonical unified story collection exists even when no
+    -- tower was built (base/surface story records with story_index = 0).
+    if TAK4_ROOMS and TAK4_ROOMS.sync_story_collection then
+      TAK4_ROOMS.sync_story_collection(LEVEL)
+    end
   end
   return index
 end
@@ -158,11 +166,196 @@ function SEED_CLASS.area_at(S,z)
   return resolve_area(S,z,S:space_at(z))
 end
 
--- Unified room view. Base rooms remain ROOM_CLASS records in LEVEL.rooms;
--- storey/gallery rooms live in LEVEL.storeys.rooms and carry the same
--- minimal room-facing surface (is_story_room, env, theme, size, story
--- elevation, budgets as the migration lands).
+-- Unified room view. Base rooms remain ROOM_CLASS records in LEVEL.rooms and
+-- are referenced (same objects) in the canonical LEVEL.story_rooms collection
+-- with story_index = 0. Upper storey/gallery rooms are ordinary ROOM_CLASS-
+-- compatible records created by ROOM_CLASS.new_story_record, live in
+-- LEVEL.story_rooms (but NOT in LEVEL.rooms), and mirror into the deprecated
+-- LEVEL.storeys.rooms view as the same object references.
 TAK4_ROOMS = TAK4_ROOMS or {}
+TAK4_ROOMS.SURFACE_STORY_INDEX = 0
+
+local function new_story_chunks()
+  return { floor = {}, ceil = {}, liquid = {} }
+end
+
+local function new_story_edges()
+  return { floor = {}, ceil = {} }
+end
+
+-- Story-local renderer/prefab context containers. Empty at creation; stage B
+-- fills them from story-local state; never read global SEEDS here.
+function TAK4_ROOMS.new_story_containers()
+  return { story_chunks = new_story_chunks(), story_edges = new_story_edges() }
+end
+
+function TAK4_ROOMS.ensure_story_containers(R)
+  if type(R) ~= "table" then return R end
+  if type(R.story_chunks) ~= "table" then R.story_chunks = new_story_chunks() end
+  local chunks = R.story_chunks
+  if type(chunks.floor) ~= "table" then chunks.floor = {} end
+  if type(chunks.ceil) ~= "table" then chunks.ceil = {} end
+  if type(chunks.liquid) ~= "table" then chunks.liquid = {} end
+  if type(R.story_edges) ~= "table" then R.story_edges = new_story_edges() end
+  local edges = R.story_edges
+  if type(edges.floor) ~= "table" then edges.floor = {} end
+  if type(edges.ceil) ~= "table" then edges.ceil = {} end
+  return R
+end
+
+-- Signed integer story index: 0 = surface, positive = upper, negative =
+-- below ground. Only integrality is checked; sign is intentionally free.
+function TAK4_ROOMS.set_story_index(R, story_index)
+  if type(R) ~= "table" then return R end
+  assert(type(story_index) == "number" and story_index == math.floor(story_index),
+    "story_index must be a signed integer")
+  R.story_index = story_index
+  return R
+end
+
+function TAK4_ROOMS.set_story_fields(R, fields)
+  if type(R) ~= "table" or type(fields) ~= "table" then return R end
+  if fields.story_index ~= nil then TAK4_ROOMS.set_story_index(R, fields.story_index) end
+  if fields.floor_h ~= nil then R.floor_h = fields.floor_h end
+  if fields.ceil_h ~= nil then R.ceil_h = fields.ceil_h end
+  if fields.ground_datum ~= nil then R.ground_datum = fields.ground_datum end
+  if fields.slab_owner ~= nil then R.slab_owner = fields.slab_owner end
+  if fields.roof_owner ~= nil then R.roof_owner = fields.roof_owner end
+  TAK4_ROOMS.ensure_story_containers(R)
+  return R
+end
+
+function TAK4_ROOMS.story_index(R)
+  return type(R) == "table" and R.story_index or nil
+end
+
+function TAK4_ROOMS.ground_datum(R)
+  return type(R) == "table" and R.ground_datum or nil
+end
+
+local function base_area_bounds(R)
+  local lo, hi
+  for _,A in ipairs(R.areas or {}) do
+    if type(A) == "table" then
+      if type(A.floor_h) == "number" then
+        lo = (lo == nil) and A.floor_h or math.min(lo, A.floor_h)
+      end
+      if type(A.ceil_h) == "number" then
+        hi = (hi == nil) and A.ceil_h or math.max(hi, A.ceil_h)
+      end
+    end
+  end
+  local extreme = (EXTREME_H or 32000) - 1
+  if lo == nil then
+    local v = R.min_floor_h
+    if type(v) ~= "number" or v <= -extreme or v >= extreme then v = R.floor_h end
+    if type(v) == "number" then lo = v end
+  end
+  if hi == nil then
+    local v = R.max_ceil_h
+    if type(v) ~= "number" or v <= -extreme or v >= extreme then v = R.ceil_h end
+    if type(v) == "number" then hi = v end
+  end
+  return lo, hi
+end
+
+-- Populate story metadata on an existing base ROOM record in place (never a
+-- copy). Base rooms are the surface story (story_index = 0); floor_h/ceil_h
+-- are derived from the base areas only when not already present, preserving
+-- existing base room fields.
+function TAK4_ROOMS.init_base_story_record(R)
+  if type(R) ~= "table" then return R end
+  if R.story_index == nil then
+    TAK4_ROOMS.set_story_index(R, TAK4_ROOMS.SURFACE_STORY_INDEX)
+  end
+  if R.floor_h == nil or R.ceil_h == nil then
+    local lo, hi = base_area_bounds(R)
+    if R.floor_h == nil then R.floor_h = lo end
+    if R.ceil_h == nil then R.ceil_h = hi end
+  end
+  if R.ground_datum == nil then R.ground_datum = R.floor_h end
+  if R.slab_owner == nil then R.slab_owner = R end
+  if R.roof_owner == nil then R.roof_owner = R end
+  TAK4_ROOMS.ensure_story_containers(R)
+  return R
+end
+
+local function story_collection_has(list, R)
+  for _,item in ipairs(list) do
+    if item == R then return true end
+  end
+  return false
+end
+
+-- Idempotently synchronize the canonical LEVEL.story_rooms collection:
+-- base rooms first as the same object references, then any upper story rooms
+-- already present in the deprecated LEVEL.storeys.rooms compatibility view.
+function TAK4_ROOMS.sync_story_collection(LEVEL)
+  if type(LEVEL) ~= "table" then return {} end
+  if type(LEVEL.story_rooms) ~= "table" then LEVEL.story_rooms = {} end
+  local list = LEVEL.story_rooms
+  for _,R in ipairs(LEVEL.rooms or {}) do
+    if type(R) == "table" then
+      TAK4_ROOMS.init_base_story_record(R)
+      if not story_collection_has(list, R) then table.insert(list, R) end
+    end
+  end
+  local legacy = type(LEVEL.storeys) == "table" and LEVEL.storeys.rooms or nil
+  if type(legacy) == "table" then
+    for _,R in ipairs(legacy) do
+      if type(R) == "table" then
+        if R.story_index == nil then
+          TAK4_ROOMS.set_story_fields(R, { story_index = R.level or 1 })
+        end
+        if R.ground_datum == nil then
+          local datum = R.tower and R.tower.base
+          if datum == nil then datum = R.floor_h end
+          if datum ~= nil then R.ground_datum = datum end
+        end
+        if R.slab_owner == nil then R.slab_owner = R end
+        if R.roof_owner == nil then R.roof_owner = R.host or R end
+        TAK4_ROOMS.ensure_story_containers(R)
+        if not story_collection_has(list, R) then table.insert(list, R) end
+      end
+    end
+  end
+  return list
+end
+
+function TAK4_ROOMS.story_collection(LEVEL)
+  if type(LEVEL) ~= "table" then return {} end
+  if type(LEVEL.story_rooms) == "table" then return LEVEL.story_rooms end
+  return {}
+end
+
+function TAK4_ROOMS.all_story_rooms(LEVEL)
+  return TAK4_ROOMS.story_collection(LEVEL)
+end
+
+local function is_upper_story_record(R)
+  if type(R) ~= "table" then return false end
+  if R.is_story_room == true then return true end
+  return type(R.story_index) == "number" and
+    R.story_index ~= TAK4_ROOMS.SURFACE_STORY_INDEX
+end
+
+-- Upper story/gallery room view. Prefers the canonical LEVEL.story_rooms
+-- collection; falls back to the deprecated LEVEL.storeys.rooms view only for
+-- legacy/synthetic levels that have not been synchronized yet.
+function TAK4_ROOMS.upper_story_rooms(LEVEL)
+  if type(LEVEL) ~= "table" then return {} end
+  if type(LEVEL.story_rooms) ~= "table" then
+    if type(LEVEL.storeys) == "table" and type(LEVEL.storeys.rooms) == "table" then
+      return LEVEL.storeys.rooms
+    end
+    return {}
+  end
+  local out = {}
+  for _,R in ipairs(LEVEL.story_rooms) do
+    if is_upper_story_record(R) then table.insert(out, R) end
+  end
+  return out
+end
 
 function TAK4_ROOMS.each_base(LEVEL, callback)
   if type(LEVEL) ~= "table" or type(callback) ~= "function" then return end
@@ -171,7 +364,7 @@ end
 
 function TAK4_ROOMS.each_story(LEVEL, callback)
   if type(LEVEL) ~= "table" or type(callback) ~= "function" then return end
-  for _,R in ipairs(TAK4_ROOMS.story_rooms(LEVEL)) do callback(R,"storey") end
+  for _,R in ipairs(TAK4_ROOMS.upper_story_rooms(LEVEL)) do callback(R,"storey") end
 end
 
 function TAK4_ROOMS.each(LEVEL, callback)
@@ -185,9 +378,12 @@ function TAK4_ROOMS.all(LEVEL)
   return out
 end
 
+-- Compatibility name: returns the upper story-room view (canonical collection
+-- filtered to story rooms, or the legacy LEVEL.storeys.rooms fallback). Use
+-- TAK4_ROOMS.story_collection / TAK4_ROOMS.all_story_rooms for every story
+-- record including base/surface rooms.
 function TAK4_ROOMS.story_rooms(LEVEL)
-  if type(LEVEL) ~= "table" or type(LEVEL.storeys) ~= "table" then return {} end
-  return LEVEL.storeys.rooms or {}
+  return TAK4_ROOMS.upper_story_rooms(LEVEL)
 end
 
 -- Story links in insertion order: stair, door, bridge and crossing records.
@@ -345,7 +541,7 @@ function TAK4_ROOMS.refresh_room(LEVEL,R)
 end
 
 function TAK4_ROOMS.refresh_all(LEVEL)
-  for _,R in ipairs(TAK4_ROOMS.story_rooms(LEVEL)) do
+  for _,R in ipairs(TAK4_ROOMS.upper_story_rooms(LEVEL)) do
     TAK4_ROOMS.refresh_room(LEVEL,R)
   end
 end

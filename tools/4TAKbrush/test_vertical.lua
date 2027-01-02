@@ -304,3 +304,138 @@ do
 end
 
 print("TAK4_ROOMS facade passed")
+
+-- Stage A story-room data model: canonical collection, explicit story fields,
+-- ownership, story-local containers and compatibility alias.
+do
+  if not table.set_class then
+    table.set_class = function(child, parent)
+      child.__parent = parent
+      setmetatable(child, {
+        __index = function(t, k)
+          if t.__parent then return t.__parent[k] end
+        end,
+        __tostring = function(t) return t.name or tostring(t) end,
+      })
+    end
+  end
+  MEZZANINE = MEZZANINE or { slab = 48 }
+  PARAM = PARAM or {}
+  if not ob_param_or then
+    function ob_param_or(_, default) return default end
+  end
+  if not ROOM_CLASS then dofile("scripts/room.lua") end
+  if not TAK4_STOREYS then dofile("scripts/storeys_4TAK.lua") end
+
+  local saved_seeds = rawget(_G, "SEEDS")
+  _G.SEEDS = nil
+
+  local base = { name = "ROOM_1",
+    areas = { { floor_h = 32, ceil_h = 256 }, { floor_h = 64, ceil_h = 224 } },
+    floor_chunks = { { name = "base_chunk" } }, ceil_chunks = {} }
+  local level = { rooms = { base }, ids = {} }
+  local list = TAK4_ROOMS.sync_story_collection(level)
+  assert(list == level.story_rooms)
+  assert(#list == 1 and list[1] == base, "base room included by reference")
+  assert(base.is_story_room == nil)
+  assert(base.story_index == 0, "surface story index is 0")
+  assert(base.floor_h == 32 and base.ceil_h == 256,
+    "base floor/ceil derived from areas")
+  assert(base.ground_datum == 32 and base.ground_datum ~= base.story_index,
+    "ground datum stored separately from story index")
+  assert(base.slab_owner == base and base.roof_owner == base)
+  assert(type(base.story_chunks) == "table"
+    and next(base.story_chunks.floor) == nil
+    and next(base.story_chunks.ceil) == nil
+    and next(base.story_chunks.liquid) == nil)
+  assert(type(base.story_edges) == "table"
+    and next(base.story_edges.floor) == nil
+    and next(base.story_edges.ceil) == nil)
+  assert(base.floor_chunks[1].name == "base_chunk",
+    "base chunk lists are not overwritten")
+  TAK4_ROOMS.sync_story_collection(level)
+  assert(#level.story_rooms == 1 and level.story_rooms[1] == base,
+    "repeated sync stays idempotent")
+  local preset = { name = "ROOM_2", floor_h = 111, ceil_h = 222,
+    areas = { { floor_h = 0, ceil_h = 256 } } }
+  TAK4_ROOMS.sync_story_collection({ rooms = { preset } })
+  assert(preset.floor_h == 111 and preset.ceil_h == 222,
+    "existing base floor/ceil fields are preserved")
+  assert(preset.story_index == 0 and preset.ground_datum == 111)
+
+  local graph = { rooms = {}, links = {}, towers = {} }
+  local tower = { base = 32, rooms = {}, links = {} }
+  level.storeys = graph
+  local story = TAK4_STOREYS.new_story_room(level, graph, tower, {
+    level = 1, name = "STOREY_ROOM_1", floor_h = 224, ceil_h = 480,
+    host = base, annex = true,
+  })
+  assert(story.name == "STOREY_ROOM_1" and story.id == 1 and story.level == 1)
+  assert(story.story_index == 1 and story.is_story_room == true)
+  assert(story.annex == true)
+  assert(story.floor_h == 224 and story.ceil_h == 480)
+  assert(story.ground_datum == 32 and story.ground_datum ~= story.story_index)
+  assert(story.slab_owner == story and story.roof_owner == base)
+  assert(story.host == base and story.tower == tower)
+  assert(type(story.story_chunks) == "table"
+    and type(story.story_chunks.floor) == "table"
+    and type(story.story_chunks.ceil) == "table"
+    and type(story.story_chunks.liquid) == "table")
+  assert(type(story.story_edges) == "table"
+    and type(story.story_edges.floor) == "table"
+    and type(story.story_edges.ceil) == "table")
+  assert(story.story_chunks.floor ~= base.story_chunks.floor,
+    "story containers are room-local")
+  assert(#level.story_rooms == 2 and level.story_rooms[1] == base
+    and level.story_rooms[2] == story)
+  assert(graph.rooms[1] == story and #graph.rooms == 1,
+    "compat LEVEL.storeys.rooms holds upper stories only")
+  assert(#level.rooms == 1 and level.rooms[1] == base,
+    "upper story room is not inserted into LEVEL.rooms")
+  assert(getmetatable(story) and story.__parent == ROOM_CLASS,
+    "story records use the shared ROOM_CLASS-compatible shape")
+  assert(story:get_env() == "building")
+  assert(type(story.areas) == "table" and type(story.floor_chunks) == "table"
+    and type(story.liquid_chunks) == "table"
+    and type(story.triggers) == "table")
+
+  TAK4_ROOMS.sync_story_collection(level)
+  assert(#level.story_rooms == 2 and level.story_rooms[2] == story,
+    "canonical collection has no duplicate story records")
+  assert(TAK4_ROOMS.story_collection(level) == level.story_rooms)
+  assert(TAK4_ROOMS.all_story_rooms(level) == level.story_rooms)
+  assert(#TAK4_ROOMS.upper_story_rooms(level) == 1
+    and TAK4_ROOMS.upper_story_rooms(level)[1] == story)
+  assert(TAK4_ROOMS.story_rooms(level)[1] == story)
+  assert(TAK4_ROOMS.is_story_room(story)
+    and not TAK4_ROOMS.is_story_room(base))
+
+  story.cells = {
+    { slab_owner = story, roof_owner = story },
+    { roof_owner = base },
+  }
+  TAK4_STOREYS.refresh_story_ownership(tower)
+  assert(story.roof_owner == story)
+  assert(story.cells[2].roof_owner == base)
+  assert(story.cells[2].slab_owner == story)
+
+  local below = { name = "BELOW_ROOM" }
+  TAK4_ROOMS.set_story_fields(below, {
+    story_index = -1, floor_h = -192, ceil_h = -48, ground_datum = 0,
+    slab_owner = below, roof_owner = base,
+  })
+  assert(below.story_index == -1, "negative story_index is representable")
+  assert(below.floor_h == -192 and below.ceil_h == -48)
+  assert(below.ground_datum == 0 and below.ground_datum ~= below.story_index)
+  assert(type(below.story_chunks) == "table"
+    and type(below.story_edges) == "table")
+  local below2 = {}
+  TAK4_ROOMS.set_story_index(below2, -3)
+  assert(below2.story_index == -3)
+  assert(TAK4_ROOMS.story_index(below) == -1)
+  assert(TAK4_ROOMS.ground_datum(below) == 0)
+
+  _G.SEEDS = saved_seeds
+end
+
+print("Story room data model passed")

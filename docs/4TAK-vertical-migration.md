@@ -59,17 +59,37 @@ bounds as well as XY extents so later upper-storey placement can test overlap
 in 3D. Prefab and room-level placement at arbitrary elevation remains the next
 placement stage.
 
+### 3. Story-room data model (stage A, landed)
+
+- Canonical unified collection `LEVEL.story_rooms` holds every story: base
+  `LEVEL.rooms` records by reference (`story_index = 0`) plus upper
+  story/gallery rooms created through the shared `ROOM_CLASS`-compatible
+  record factory. Stable `STOREY_ROOM_N` ids/names and tower IDs are unchanged;
+  upper rooms are not inserted into `LEVEL.rooms`.
+- Every story record has signed integer `story_index` (surface `0`; negative
+  values representable by schema/helpers, basement generation still deferred),
+  separate `ground_datum` (surface/tower base Z, never inferred from
+  `story_index`), `floor_h`/`ceil_h`, explicit `slab_owner`/`roof_owner` and
+  story-local `story_chunks`/`story_edges` containers (empty until stage B; no
+  global `SEEDS` reads). Story cells carry per-cell `slab_owner`/`roof_owner`.
+- `LEVEL.storeys.rooms` remains as a deprecated upper-only compatibility view
+  with the same object references; storeys/nav/vertical code reads the
+  canonical collection. No geometry or z-spans changed.
+
 ## Target model
 
 Today the generator has two notions of a room:
 
 - **Base rooms** are built by the horizontal grower, own `Area`, chunks, edges
   and junctions on the global 2D seed grid, and render through
-  `Render_chunk`, wall/window prefabs and the normal room pipeline.
-- **Tower/gallery rooms** are created after layout in `LEVEL.storeys.rooms`,
-  reuse the base seed grid through z-spans, are built by dedicated geometry,
-  and have only limited gameplay/navigation treatment. They are not normal
-  room records for budgets, prefab dressing, windows or quest iteration.
+  `Render_chunk`, wall/window prefabs and the normal room pipeline. They are
+  also the surface story records (`story_index = 0`) in `LEVEL.story_rooms`.
+- **Tower/gallery rooms** are created after layout as ordinary
+  `ROOM_CLASS`-compatible story records in canonical `LEVEL.story_rooms`
+  (mirrored in deprecated `LEVEL.storeys.rooms`), reuse the base seed grid
+  through z-spans, are built by dedicated geometry, and still have only
+  limited gameplay/navigation treatment. They are not in `LEVEL.rooms` yet
+  for budgets, prefab dressing, windows or quest iteration.
 
 Target model:
 
@@ -93,16 +113,17 @@ Target model:
 
 ## Staged migration
 
-### A. Story-room data model (next foundation)
+### A. Story-room data model (landed foundation)
 
-- Unify room iteration and identity across `LEVEL.rooms` and
-  `LEVEL.storeys.rooms`, preserving stable `STOREY_ROOM_N` names and tower IDs.
-- Give every story explicit signed story index, elevations, roof/slab
-  ownership, cells and connection links.
-- Add common room-facing fields (`svolume`, theme/env, role, exposure,
-  budgets, entity counts) so consumers do not special-case story rooms.
-- Keep base room ownership and the ground-level graph unchanged when growing
-  upper wings.
+- Unified canonical room collection/identity in `LEVEL.story_rooms` across
+  base rooms and upper story rooms, preserving stable `STOREY_ROOM_N` names
+  and tower IDs (deprecated upper-only `LEVEL.storeys.rooms` alias retained).
+- Every story has explicit signed `story_index`, separate ground datum,
+  `floor_h`/`ceil_h`, roof/slab ownership, cells and story-local
+  chunks/edges containers.
+- Remaining common room-facing parity fields (`theme`/env role, exposure,
+  budgets, entity counts) are still deferred to stage D; base room ownership
+  and the ground-level graph remain unchanged when growing upper wings.
 
 ### B. Story-local renderer and prefab context
 
@@ -131,10 +152,13 @@ Target model:
 - Make bridge, gallery and stair links use the same room/link vocabulary in
   quest iteration and reachability validation as base-room connections.
 
-## Current next step: story/gallery gameplay parity (item 3)
+## Current next step: stage B renderer/prefab context and stage D parity
 
-The immediate goal is to make storey and gallery rooms first-class for gameplay
-budgets and quest/room iteration:
+Stage A supplies the story-room data model (collection, signed story index,
+ground datum, ownership and empty story-local containers). Below-ground
+stories (stage C) are deferred. The next work is parameterizing rendering and
+prefab context by story (stage B) and making storey/gallery rooms first-class
+for gameplay budgets and quest/room iteration (stage D):
 
 - unified room iteration for gameplay budgets, interest/quality reports, quest
   metrics and key/goal reachability;

@@ -56,9 +56,13 @@ Inside `rooms-and-architecture` (`Room_build_all` in `scripts/room.lua`):
    placement spots (`Render_determine_spots`).
 
 Base rooms and areas exist from `topology`. Heights, materials and vertical
-spans appear later in `rooms-and-architecture`. Story rooms, bridges, crossings
-and the vertical index exist only after substep 6. All geometry and entities
-must be emitted before `navigation` (`NavTAK4_build`).
+spans appear later in `rooms-and-architecture`. The canonical
+`LEVEL.story_rooms` collection is synchronized during vertical construction
+(`TAK4_STOREYS.build`/`construct`) and again by `TAK4_VERTICAL.index`; base
+rooms are registered as surface story records (`story_index = 0`) and upper
+story rooms append as they are built. Story rooms, bridges, crossings and the
+vertical index exist only after substep 6. All geometry and entities must be
+emitted before `navigation` (`NavTAK4_build`).
 
 ---
 
@@ -198,11 +202,15 @@ Ownership/lifecycle:
 
 ## ROOM (`ROOM_CLASS`, `LEVEL.rooms`)
 
-Base rooms only. Created by `ROOM_CLASS.new(LEVEL)` in `scripts/room.lua`
-during `topology` (`Grower_create_rooms`), inserted into `LEVEL.rooms` and
-tagged with metatable `ROOM_CLASS`.
+Base rooms live in `LEVEL.rooms` (the same objects are included in the unified
+`LEVEL.story_rooms` collection with `story_index = 0`). Created by
+`ROOM_CLASS.new(LEVEL)` in `scripts/room.lua` during `topology`
+(`Grower_create_rooms`), inserted into `LEVEL.rooms` and tagged with metatable
+`ROOM_CLASS`. Both base and story rooms use the shared baseline record shape
+from `ROOM_CLASS.new_record()`; story rooms are created by
+`ROOM_CLASS.new_story_record(LEVEL, opts)`.
 
-Required constructor fields (see `ROOM_CLASS.new`):
+Required constructor fields (see `ROOM_CLASS.new_record`):
 
 - identity: `id`, `name` (`ROOM_n`, later `HALLWAY_n` for hallways, `DEAD_...`
   when killed);
@@ -223,6 +231,13 @@ Populated during later phases (all optional until set):
   `is_grown`, `is_dead`, `grow_parent`, `symmetry`, `peer`, `sx1/sy1/sx2/sy2`,
   `sw/sh`, `size_limit`, `floor_limit`, `floor_mats`/`ceil_mats`,
   `floor_chunks`/`ceil_chunks`/... and `svolume` (sum of area volumes).
+- story metadata after `TAK4_ROOMS.sync_story_collection(LEVEL)`:
+  `story_index = 0` (surface), `floor_h`/`ceil_h` derived from the base areas
+  when not already set, `ground_datum` (the surface floor Z stored separately
+  from `story_index`), `slab_owner = R`, `roof_owner = R`, and empty
+  `story_chunks`/`story_edges` containers (see STOREY_ROOM below). Existing
+  base `floor_chunks`/`ceil_chunks`/`liquid_chunks` and all existing base room
+  fields are left untouched.
 - `Area_analyse_areas` calls `R:collect_seeds(SEEDS)` (fills `R.seeds`,
   `S.room`, bounding box); `Area_calc_volumes` sets `R.svolume`.
 - quests/theme/layout: `quest`, `zone`, `theme`, `main_tex`, `light_level`,
@@ -237,12 +252,13 @@ Populated during later phases (all optional until set):
 Ownership and constraints:
 
 - `ROOM_CLASS` methods (`get_env`, `total_conns`, `usable_chunks`, ...)
-  operate on **base rooms**. Base rooms own their `Area`/chunk/edge graph and
-  are in `LEVEL.rooms`; quests, monsters, items, facility plans, layout
-  metrics and arc reports iterate `LEVEL.rooms`.
-- Story/gallery rooms are **not** in `LEVEL.rooms` and are not full
-  `ROOM_CLASS` records yet; see below. Do not mix them into base-room loops
-  until the item-3 gameplay parity migration.
+  operate on base rooms; story rooms share the record shape and metatable where
+  safe but have empty base arrays. Base rooms own their `Area`/chunk/edge
+  graph and are in `LEVEL.rooms`; quests, monsters, items, facility plans,
+  layout metrics and arc reports iterate `LEVEL.rooms`.
+- Upper story/gallery rooms use the shared `ROOM_CLASS`-compatible shape but
+  are **not** in `LEVEL.rooms`; see below. Do not mix them into base-room
+  loops until the item-3 gameplay parity migration.
 - Base rooms are created in `topology`; their heights/materials are final in
   `rooms-and-architecture`; entity/pickup stats are placed in `encounters` and
   `pickups`; navigation reads the finished graph. Never modify the base room
@@ -250,37 +266,114 @@ Ownership and constraints:
 
 ---
 
-## STOREY_ROOM and STOREY_CELL (`LEVEL.storeys.rooms`)
+## Unified story collection, STOREY_ROOM and STOREY_CELL (`LEVEL.story_rooms`)
 
-Created by `TAK4_STOREYS.build` (`scripts/storeys_4TAK.lua`) during
-`rooms-and-architecture` substep 6. Names are stable global
-`STOREY_ROOM_<id>` values, with `id = #graph.rooms + 1`. They live in
-`LEVEL.storeys.rooms` (not `LEVEL.rooms`) and are created per tower level:
-`entry` always; `wing` when planned; `annex_room` for a gallery annex.
+`LEVEL.story_rooms` is the canonical unified story-room collection on the
+level. It contains ordinary room records for every story:
 
-Required baseline fields (initialized in `new_room()`):
+- base/surface rooms (`story_index = 0`) are the **same objects** as
+  `LEVEL.rooms` (never copies);
+- upper story/gallery rooms (`story_index > 0`, `STOREY_ROOM<N>`) are ordinary
+  `ROOM_CLASS`-compatible records created by the shared
+  `ROOM_CLASS.new_story_record(LEVEL, opts)` factory on top of
+  `ROOM_CLASS.new_record()`, with metatable `ROOM_CLASS` where safe (methods do
+  not special-case missing arrays). They are **not** inserted into
+  `LEVEL.rooms` and do not consume `ROOM_n` ids.
+
+`TAK4_ROOMS.sync_story_collection(LEVEL)` idempotently populates and
+synchronizes the collection without duplicates; it is called by
+`TAK4_STOREYS.build`/`construct` and by `TAK4_VERTICAL.index`. Base rooms get
+their story metadata in place (never a copy).
+
+Upper story rooms are created by `TAK4_STOREYS.build`
+(`scripts/storeys_4TAK.lua`) during `rooms-and-architecture` substep 6, per
+tower level: `entry` always; `wing` when planned; `annex_room` for a gallery
+annex. Names/ids stay stable: `name = STOREY_ROOM_<id>` and
+`id = #graph.rooms + 1` (the upper-room sequence used by logs/checkers).
+
+### Story fields (base and upper records)
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `story_index` | yes | Signed integer story index: `0` = surface/base, `+1` = first upper story, `+2`, ...; negative values are valid below-ground indices (no validation rejects negatives; basement generation is deferred to stage C). Never derive elevation from this number. |
+| `floor_h`, `ceil_h` | yes when geometry/areas exist | Story floor and ceiling/roof Z. Base records derive from base areas/ranges when not already set, preserving existing base fields; upper records use `upper` and `roof`. |
+| `ground_datum` | yes for generated records | Ground/surface datum Z of the stack, stored independently from `story_index`: base records use the surface floor Z; upper records use the tower base (`tower.base`/`plan.base`). |
+| `slab_owner` | yes | Room/link record owning the floor slab/floor structure under this story's `floor_h`. Base rooms and upper story rooms own themselves; matches the `kind="slab"` z-span owner (where present). |
+| `roof_owner` | yes | Room/link record owning the ceiling/roof structure at/above this story's `ceil_h`. See ownership trace below. |
+| `story_chunks` | yes | Story-local chunk context container: `{floor={}, ceil={}, liquid={}}`. Empty at creation; never global `SEEDS` lookups; stage B populates it. |
+| `story_edges` | yes | Story-local edge context container keyed by direction then line: `{floor={}, ceil={}}` (`[dir][line] -> bucket`), empty at creation; stage B populates it. |
+
+Helpers in `TAK4_ROOMS` (in `scripts/vertical_4TAK.lua`):
+`set_story_index(R, i)` validates only integrality (signed values allowed),
+`set_story_fields(R, fields)`, `story_index(R)`, `ground_datum(R)`,
+`new_story_containers()`, `ensure_story_containers(R)`.
+
+### Ownership trace (explicit, not implicit)
+
+| Structure | Current owner recorded by builder | Story/cell fields |
+| --- | --- | --- |
+| Base/surface floor and host ceiling | Base room owns its ground floor and existing ceiling/roof shell. | Base record `slab_owner = R`, `roof_owner = R`. |
+| Upper story floor slab (`kind="slab"`, `z1=slab_bottom, z2=upper`) | The story room whose floor sits above the slab (`owner=room`). | `room.slab_owner = room`; each cell `slab_owner = cell.room`. |
+| Level-1 base host cell (`kind="room"`, owner=base room, ceiling=`plate.slab_bottom`) | Base cell span belongs to the base room; its ceiling is the first upper story's slab. | host cell `slab_owner = A.room`, `roof_owner = first story room`. |
+| Intermediate story ceiling/roof | Underside of the next story's slab (`kind="slab"` owned by the next story room at the same elevation). | previous cells' `roof_owner = next story room`; room summary follows cells. |
+| Top story ceiling/roof | Host base room's existing ceiling/sky shell (no new storey roof span). | `roof_owner = host base room`. |
+| Gallery annex slab | Annex floor slab span `owner=annex_room`. | `annex_room.slab_owner = annex_room`; annex cells `slab_owner = annex_room`. |
+| Gallery annex roof/cap (`kind="slab"`, `z1=roof, z2=roof+slab`) | Self-owned annex roof when `not is_top and not annex_above`; otherwise next level annex slab or host top ceiling. | annex cells/room `roof_owner = annex_room` (own roof), next annex room, or host base room. |
+| Tower bridges (`kind="bridge"`) and raised crossings (`kind="crossing"`) | Their link record is the span/geometry owner; endpoints stay `.from`/`.to`. | link records carry `slab_owner = roof_owner = self`; they do not change story room ownership. |
+
+Cells carry exact per-cell `slab_owner`/`roof_owner`; if a room ever has mixed
+ceiling owners its summary `roof_owner` uses the first cell (cells remain
+authoritative). Z-spans remain the occupancy authority; these fields describe
+structure ownership.
+
+### STOREY_ROOM required fields (upper records)
 
 | Field | Meaning |
 | --- | --- |
 | `id`, `name` | `STOREY_ROOM_N` (stable identity/logging). |
-| `level` | Story level number within the tower (`plan.level`, 1-based). |
+| `level` | Story level number within the tower (`plan.level`, 1-based; compatibility field). |
+| `story_index` | Signed story index (`= level` for upper stories today). |
+| `ground_datum` | Tower base Z, independent of `story_index`. |
 | `cells` | Array of `STOREY_CELL` records owned by this room. |
 | `floor_h`, `ceil_h` | Story floor elevation (`upper`) and roof/ceiling (`roof`). |
+| `slab_owner`, `roof_owner` | Structure ownership as above. |
+| `story_chunks`, `story_edges` | Empty room-local renderer/prefab context containers (stage B fills them). |
 | `host` | Host base `ROOM` (`A.room`). |
 | `tower` | Owning `STOREY_TOWER` (present through `construct`). |
 | `is_story_room` | `true`; checked by `TAK4_ROOMS.is_story_room`. |
 | `svolume` | Starts `0`; refreshed later by `TAK4_ROOMS.refresh_room` to cell count. |
-| `areas`, `conns`, `goals`, `stairs`, `mon_spots`, `item_spots`, `big_spots`, `entry_spots`, `important_spots` | Empty room-facing arrays so shared consumers never special-case missing tables. They are placeholders for parity, not populated gameplay records yet. |
+| baseline `ROOM_CLASS` arrays | `areas`, `seeds`, `conns`, `goals`, `stairs`, `mon_spots`, `item_spots`, `big_spots`, `entry_spots`, `important_spots`, `floor_chunks`, `ceil_chunks`, `liquid_chunks`, etc. are fresh empty arrays from `ROOM_CLASS.new_record`; placeholders for parity, not populated gameplay records yet. `floor_chunks`/`ceil_chunks`/`liquid_chunks` are ROOM_CLASS placeholders and stay distinct from `story_chunks`. |
 
 Optional/later fields:
 
-- `annex = true` on gallery annex rooms (set after `new_room()`).
+- `annex = true` on gallery annex rooms.
 - `exposure` (`TAK4_EXPOSURE`), `cell_count`, `has_open_edges`,
   `has_yard_edges`, `has_sky_edges` are written by
   `TAK4_ROOMS.refresh_room` / `exposure`; the default build does not call
   refresh automatically yet.
 - `entities` is incremented by `Mezzanine_place_gameplay_all` through
   `room_at` for placement reporting; navigation reads `room.entities or 0`.
+
+### Compatibility view (`LEVEL.storeys.rooms`)
+
+`LEVEL.storeys.rooms` is retained as a **deprecated upper-story-only view**
+containing the same `STOREY_ROOM` object references (populated by
+`TAK4_STOREYS.new_story_room`). Internal primary reads in storeys/nav/vertical
+code use `LEVEL.story_rooms` / `TAK4_ROOMS.upper_story_rooms`; new code must not
+write `LEVEL.storeys.rooms`. Existing logs/callers that iterate it still see
+the same upper rooms.
+
+### Story-local container invariants
+
+- Every story record (base and upper) has `story_chunks` with `floor`, `ceil`,
+  `liquid` arrays and `story_edges` with `floor`, `ceil` maps; all start empty.
+- Containers are room-local only: never read global `SEEDS`/`SEED_W`/`SEED_H`
+  or other global grids; stage B fills them from the story's own cells/context.
+- Base `ROOM_CLASS` chunk arrays (`floor_chunks`/`ceil_chunks`/`liquid_chunks`)
+  are preserved untouched; base story-local containers are separate empty
+  tables. Story rooms' ROOM_CLASS placeholder arrays are also left empty.
+- `story_edges` keys are direction (`2/4/6/8`) then line coordinate; values are
+  caller-owned edge buckets. Stage A only initializes the containers.
 
 `STOREY_CELL` fields (created in `TAK4_STOREYS.build`'s local `register`):
 
@@ -289,6 +382,8 @@ Optional/later fields:
 | `sx`, `sy`, `sz` | yes | Seed coordinates and story cell level (`sz` is the cell's `sz` level argument; `0` is used for the host-level base cell described below). |
 | `room` | yes | Owning room record (`STOREY_ROOM` for story cells; base `ROOM` for the level-1 host base cell). |
 | `floor_h`, `ceil_h` | yes | Cell floor/ceiling Z. For story cells `floor = upper + (sz - level) * pitch` and `ceil_h = roof` (ceiling). |
+| `slab_owner` | yes | Owner of the slab under this cell: the cell's room for story cells, base room for the level-1 host base cell. |
+| `roof_owner` | yes | Owner of the ceiling/roof over this cell: next story room, annex roof owner, or host base room; host base cell uses the first story room. |
 | `area` | yes | Host base `AREA` (`A`), shared by all cells in the tower. |
 | `seed` | yes | Base `SEED` (`SEEDS[sx][sy]`, or a diagonal half if ever added). |
 | `space` | optional | Assigned by `TAK4_VERTICAL.index` (`span.cell.space`). |
@@ -296,21 +391,25 @@ Optional/later fields:
 Construction details:
 
 - For every footprint seed the builder adds spans via `S:add_z_span`:
-  - a level-1 **base host cell** (`register(S, 0, A.room, plate.slab_bottom)`)
-    when `level == 1 and S.area == A`; this records a span for the host base
-    room but is not added to `room.cells`;
+  - a level-1 **base host cell** (`register(S, 0, A.room, plate.slab_bottom,
+    A.room, room)`) when `level == 1 and S.area == A`; this records a span for
+    the host base room (not added to `room.cells`) with explicit ownership;
   - a slab span (`kind="slab"`, owner = story room);
   - the story room cell span (`kind="room"`, owner = story room,
     `cell = cell`, `floor_h = floor`), inserted into `room.cells`;
   - `S.must_walk = true` on footprint seeds.
+- When a story slab is added, the previous story cell whose `ceil_h` matches
+  `plate.slab_bottom` gets `roof_owner = room`. Annex self-owned roofs set
+  `roof_owner = annex_room`; `construct` refreshes tower room summaries via
+  `TAK4_STOREYS.refresh_story_ownership(tower)`.
 - Stairs/bridge/crossing spans are added separately (see below).
 - `TAK4_ROOMS.exposure` and navigation identify a cell at elevation `z` via
   `S:storey_at(z)` / `space.room`; never use `S:base_area().room` for story
   identity.
 - Lifecycle: created only after base heights/doors/facility routes, before
   `TAK4_VERTICAL.index`. Upper wings must not alter host room arrays or the
-  ground-level graph. Storey rooms are not yet `ROOM_CLASS` records; ROOM_CLASS
-  methods and gameplay budget/quest loops are deferred to item 3.
+  ground-level graph. Story rooms now share the ROOM_CLASS record shape and
+  safe methods, but gameplay budget/quest loops remain deferred to item 3.
 
 ---
 
@@ -318,8 +417,12 @@ Construction details:
 
 `LEVEL.storeys` is created lazily by `TAK4_STOREYS.build`/`construct` as
 `{rooms={}, links={}, towers={}}`; it may be nil if no storey was built.
-`bridges` is added lazily by `build_bridges` only when at least one bridge is
-built. `LEVEL.tak4_crossings` is the crossing list (see below).
+`rooms` is a **deprecated compatibility view** of upper story rooms only (same
+object references as the upper entries of canonical `LEVEL.story_rooms`; see
+above); new/internal code reads `LEVEL.story_rooms` or
+`TAK4_ROOMS.upper_story_rooms`. `bridges` is added lazily by `build_bridges`
+only when at least one bridge is built. `LEVEL.tak4_crossings` is the crossing
+list (see below).
 
 ### Links (`LEVEL.storeys.links`)
 
@@ -331,8 +434,8 @@ Links are appended in build order. All link records carry `kind`, `from`, `to`
 | --- | --- | --- |
 | `stair` | `TAK4_STOREYS.build` (also `plate.connector`) | `from` (`plan.previous` or host base room), `to` = entry story room, `width`, `dir`, `center`, `seeds` (exit seed set), `base_h`, `floor_h`, `steps`; optional `departure` and `path` (`{x,y,z}` chain from `switchback` when `plan.previous`); navigation adds `top_node`/`bottom_node` via `plate.connector`. |
 | `door` | `TAK4_STOREYS.build` (`add_door`) | `from`, `to`, `width=192`, `center`, `line`, `dir`, `floor_h=upper`. One for wing divider (`plate.door`), two for annex doors. |
-| `bridge` | `TAK4_STOREYS.build_bridges` | Planned fields: `axis`, `d1`, `d2`, `boundary`, `u`, `cells`, `z`, `z2`, `stair` (bool), `from_level`, `to_level`, `from_plan`, `to_plan`, `from_host`, `to_host`, `from_exit`, `to_exit`, `from_cell`, `to_cell`, `areaA`, `areaB`, `width`, `clear`. Built fields: `id = #graph.bridges+1`, `from`, `to` (story rooms), `path` (world points), `ax/ay/bx/by`, `az/bz`; navigation adds `route`. Also inserted into `graph.bridges`. |
-| `crossing` | `TAK4_STOREYS.cross` | `id`, `from`, `to` (base rooms), `dir`, `sides` (each `{area,sign,steps,cells,path}`), `top`, `lo`, `roof`, `x`, `y`, `width`. Inserted into `LEVEL.tak4_crossings` and, if `LEVEL.storeys` exists, `LEVEL.storeys.links`; navigation adds `route`. |
+| `bridge` | `TAK4_STOREYS.build_bridges` | Planned fields: `axis`, `d1`, `d2`, `boundary`, `u`, `cells`, `z`, `z2`, `stair` (bool), `from_level`, `to_level`, `from_plan`, `to_plan`, `from_host`, `to_host`, `from_exit`, `to_exit`, `from_cell`, `to_cell`, `areaA`, `areaB`, `width`, `clear`. Built fields: `id = #graph.bridges+1`, `from`, `to` (story rooms), `slab_owner = roof_owner = self` (bridge spans own the deck/roof), `path` (world points), `ax/ay/bx/by`, `az/bz`; navigation adds `route`. Also inserted into `graph.bridges`. |
+| `crossing` | `TAK4_STOREYS.cross` | `id`, `from`, `to` (base rooms), `slab_owner = roof_owner = self` (crossing spans own the raised structure), `dir`, `sides` (each `{area,sign,steps,cells,path}`), `top`, `lo`, `roof`, `x`, `y`, `width`. Inserted into `LEVEL.tak4_crossings` and, if `LEVEL.storeys` exists, `LEVEL.storeys.links`; navigation adds `route`. |
 
 `LEVEL.storeys.bridges` holds only built bridges (created when
 `build_bridges` runs with a non-empty planned list; otherwise nil).
@@ -399,8 +502,9 @@ gameplay/placement (`Mezzanine_place_gameplay_all`) runs in
 `upper-floor-gameplay` and iterates `LEVEL.mezzanines` (including storey
 plates), setting `occupants` and incrementing `MEZ.room.entities` through
 `room_at`. Base vs story: the record is a builder/navigation plate; the
-actual story room identities are the `STOREY_ROOM` records in
-`LEVEL.storeys.rooms`.
+actual story room identities are the upper `STOREY_ROOM` records in canonical
+`LEVEL.story_rooms` (also present in the deprecated `LEVEL.storeys.rooms`
+view as the same references).
 
 ---
 
@@ -524,22 +628,32 @@ plans cross-room `train` and/or `conveyor` routes:
 
 Global table `TAK4_ROOMS` in `scripts/vertical_4TAK.lua`. It is the
 centralized room iteration/exposure surface for migrating story rooms toward
-gameplay parity. It does **not** make `STOREY_ROOM` a `ROOM_CLASS` record and
-does not modify `LEVEL.rooms` or base room graphs.
+gameplay parity. Story rooms share the `ROOM_CLASS` record shape/metatable
+where safe, but remain outside `LEVEL.rooms`; `TAK4_ROOMS` never modifies base
+room graphs.
 
 | Function | Contract |
 | --- | --- |
+| `SURFACE_STORY_INDEX` | Constant `0` (surface story index). |
+| `new_story_containers()` / `ensure_story_containers(R)` | Create/repair the empty `story_chunks` and `story_edges` containers on a story record. |
+| `set_story_index(R, i)` / `story_index(R)` | Set/read signed integer `story_index`; only integrality is validated (negative values allowed). |
+| `set_story_fields(R, fields)` | Set `story_index`, `floor_h`, `ceil_h`, `ground_datum`, `slab_owner`, `roof_owner` and ensure containers. |
+| `ground_datum(R)` | Story record `ground_datum` (stored separately from `story_index`). |
+| `init_base_story_record(R)` | In-place base-room story metadata/containers setup (`story_index=0`, derived floor/ceil, self ownership). |
+| `sync_story_collection(LEVEL)` | Idempotently populate canonical `LEVEL.story_rooms` (base room refs first, then upper story refs) without duplicates; returns the live list. |
+| `story_collection(LEVEL)` / `all_story_rooms(LEVEL)` | Live canonical `LEVEL.story_rooms` list (all stories) or `{}`. |
+| `upper_story_rooms(LEVEL)` | Upper story rooms from canonical `LEVEL.story_rooms` (filtered to story records); falls back to legacy `LEVEL.storeys.rooms` only if the level has not been synchronized. |
 | `each_base(LEVEL, callback)` | Calls `callback(R, "base")` for each `LEVEL.rooms` entry. Nil-safe when `LEVEL`/callback is invalid. |
-| `each_story(LEVEL, callback)` | Calls `callback(R, "storey")` for each `LEVEL.storeys.rooms` entry. Nil-safe. |
+| `each_story(LEVEL, callback)` | Calls `callback(R, "storey")` for each `upper_story_rooms(LEVEL)` entry (canonical primary). Nil-safe. |
 | `each(LEVEL, callback)` | Base entries first, then story entries (existing callback contract preserved). |
 | `all(LEVEL)` | New array of base rooms then story rooms. |
-| `story_rooms(LEVEL)` | Live `LEVEL.storeys.rooms` list or `{}` when missing. |
+| `story_rooms(LEVEL)` | Compatibility upper-story view (`upper_story_rooms`), not the base rooms; use `story_collection` for all stories. |
 | `links(LEVEL)` | Live `LEVEL.storeys.links` list or `{}` when missing; read-only view. |
-| `is_story_room(R)` | `R.is_story_room == true` (story rooms created by `TAK4_STOREYS.build` set this). |
+| `is_story_room(R)` | `R.is_story_room == true` (upper story rooms set this; base story records use `story_index = 0`). |
 | `floor_of(R)` | `R.floor_h` (or nil). |
 | `exposure(LEVEL, R)` | Computes and stores `R.exposure` plus edge flags; see below. |
 | `refresh_room(LEVEL, R)` | For story rooms only: recompute exposure, `cell_count = #(R.cells or {})`, `svolume = cell_count`. |
-| `refresh_all(LEVEL)` | `refresh_room` for every `story_rooms(LEVEL)` entry. |
+| `refresh_all(LEVEL)` | `refresh_room` for every `upper_story_rooms(LEVEL)` entry. |
 | `queue_links(LEVEL, reach, changed_ref)` | Fixed-point (max 16 passes) reachability propagation over `LEVEL.storeys.links` using `L.from`/`L.to`; if either endpoint is in `reach`, marks the other; sets `changed_ref.changed = true` when any change occurs. Links are treated as unlocked room-to-room edges (no lock filtering). Nil-safe when level/storeys/links/reach is missing. |
 
 ### Exposure semantics
@@ -632,12 +746,13 @@ changing existing field meanings.
 
 | Concern | Base | Story |
 | --- | --- | --- |
-| Room record | `ROOM_CLASS` in `LEVEL.rooms` | `STOREY_ROOM` in `LEVEL.storeys.rooms` |
+| Room record | `ROOM_CLASS` in `LEVEL.rooms`, also same ref in `LEVEL.story_rooms` (`story_index = 0`) | `STOREY_ROOM` shared `ROOM_CLASS` shape in `LEVEL.story_rooms`/tower (`story_index > 0`); deprecated `LEVEL.storeys.rooms` alias same ref |
+| Story fields | `story_index=0`, derived `floor_h`/`ceil_h`, `ground_datum`, self `slab_owner`/`roof_owner`, empty `story_chunks`/`story_edges` | Signed `story_index`, `floor_h`/`ceil_h`, tower `ground_datum`, `slab_owner`/`roof_owner`, `cells` with per-cell ownership, empty `story_chunks`/`story_edges` |
 | Area ownership | Owns `AREA`s in `R.areas` / `LEVEL.areas` | Shares host `AREA` via `cell.area`; no own AREA yet |
 | Seed pointer | `S:base_area()` / `S:set_base_area(A)` (legacy `S.area` alias) | `S.z_spans` + `S:storey_at(z)` / `TAK4_VERTICAL.space_at(...)` |
 | Elevation queries | Ground only | Explicit `z`; use `space.room` / `cell.room` for identity |
-| Room iteration | `LEVEL.rooms` (`TAK4_ROOMS.each_base`) | `LEVEL.storeys.rooms` (`TAK4_ROOMS.each_story`) |
-| Gameplay/quest loop | Full parity today | Not yet `ROOM_CLASS`; parity migration deferred |
+| Room iteration | `LEVEL.rooms` (`TAK4_ROOMS.each_base`) | Canonical `LEVEL.story_rooms` via `upper_story_rooms` (`TAK4_ROOMS.each_story`); deprecated `LEVEL.storeys.rooms` view |
+| Gameplay/quest loop | Full parity today | Shared record shape, not yet in `LEVEL.rooms`; parity migration deferred |
 
 When changing any of these records, update this document,
 `scripts/types_4TAK.lua` and the relevant standalone tests together.

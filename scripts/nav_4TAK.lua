@@ -1894,7 +1894,7 @@ function NavTAK4_build(LEVEL)
 
   local upper = ""
   if LEVEL.storeys then
-    for _,room in ipairs(LEVEL.storeys.rooms) do
+    for _,room in ipairs(TAK4_ROOMS.upper_story_rooms(LEVEL)) do
       local total, reached = 0,0
       for id in pairs(mezz_nodes) do
         if nodes[id].storey == room then

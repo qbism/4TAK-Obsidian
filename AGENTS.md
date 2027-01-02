@@ -35,7 +35,7 @@ doc before editing.
 | `scripts/obsidian.lua` | Import manifest and generator startup. Scripts are loaded with `gui.import` in order into one shared global environment; there is no `require`. |
 | `scripts/seed.lua`, `area.lua`, `room.lua`, `connect.lua` | Seed grid, areas/chunks/edges, base room class, connections, floor/ceiling heights and room layout. |
 | `scripts/grower.lua`, `shapes.lua`, `cave.lua`, `layout.lua`, `render.lua` | Horizontal growth, cave/terrain generation, decoration/placement, geometry rendering and streets. |
-| `scripts/vertical_4TAK.lua` | `TAK4_VERTICAL` z-space index, `base_area()`/`area_at(z)`/`space_at(z)`/`storey_at(z)` ownership queries, and the `TAK4_ROOMS` base/storey iteration, links and exposure facade. |
+| `scripts/vertical_4TAK.lua` | `TAK4_VERTICAL` z-space index, `base_area()`/`area_at(z)`/`space_at(z)`/`storey_at(z)` ownership queries, and the `TAK4_ROOMS` unified `LEVEL.story_rooms` collection, base/storey iteration, links and exposure facade. |
 | `scripts/types_4TAK.lua` | Documentation-only LuaCATS/EmmyLua record annotations mirroring `docs/4TAK-data-contracts.md`; comments only, not imported at runtime. |
 | `scripts/mezzanine.lua`, `storeys_4TAK.lua` | Legacy mezzanine pass, storey towers, galleries, stairs, bridges and crossings. |
 | `scripts/nav_4TAK.lua`, `machinery_4TAK.lua`, `facility_4TAK.lua` | Navigation/flood/progression, freight and machinery, facility themes/props/routes. |
@@ -101,18 +101,40 @@ before `TAK4_VERTICAL.index` use span lookup/fallback in `vertical_4TAK.lua`.
   neighbors, `floor_h`/`ceil_h`, materials and room pointer. `E.area`,
   `chunk.area` and `edge.area` are real area objects.
 - **ROOM** - base room record in `LEVEL.rooms`, created by `ROOM_CLASS.new`
-  with areas/seeds/conns/goals/stairs/spots/items/monsters/etc. `ROOM_CLASS`
-  methods (`get_env`, `total_conns`, ...) operate on base rooms.
-- **STOREY_ROOM_N** - room record in `LEVEL.storeys.rooms` with `cells`
-  (`sx,sy,sz,room,floor_h,ceil_h,area,seed`), `floor_h`, `ceil_h`, `host`,
-  `tower`, `level`; some are gallery annexes (`annex=true`). They are not yet
-  full `ROOM_CLASS` records for gameplay/quest iteration.
-- **LEVEL.storeys** - `rooms`, `links` (stair, door, bridge, crossing) and
-  `towers`. `LEVEL.mezzanines` is the legacy single-room platform list.
-  `LEVEL.tak4_crossings` holds raised room crossings.
+  using shared `ROOM_CLASS.new_record()` shape with
+  areas/seeds/conns/goals/stairs/spots/items/monsters/etc. Base rooms are also
+  the same objects in canonical `LEVEL.story_rooms` with `story_index = 0`,
+  derived `floor_h`/`ceil_h`, `ground_datum`, self `slab_owner`/`roof_owner`
+  and empty `story_chunks`/`story_edges`. `ROOM_CLASS` methods (`get_env`,
+  `total_conns`, ...) operate on base rooms.
+- **LEVEL.story_rooms** - canonical unified story collection populated
+  idempotently by `TAK4_ROOMS.sync_story_collection(LEVEL)` (base rooms first
+  as same refs, then upper story rooms). Upper records are ordinary
+  `ROOM_CLASS`-compatible story rooms created by
+  `ROOM_CLASS.new_story_record` / `TAK4_STOREYS.new_story_room`, not in
+  `LEVEL.rooms`. Each story has signed `story_index` (0 surface, positive
+  upper; negatives allowed for future basement stories, not generated yet),
+  separate `ground_datum` (tower/surface Z, never inferred from
+  `story_index`), `floor_h`/`ceil_h`, explicit `slab_owner`/`roof_owner`,
+  story-local `story_chunks`/`story_edges` containers (empty until stage B; no
+  global SEEDS reads), and upper `cells`.
+- **STOREY_ROOM_N** - upper/gallery room record in canonical
+  `LEVEL.story_rooms`, mirrored as the same refs in deprecated
+  `LEVEL.storeys.rooms`; keeps stable `STOREY_ROOM_N` name/id
+  (`id = #graph.rooms + 1`), `level` (1-based compat), `story_index`, `cells`
+  (`sx,sy,sz,room,floor_h,ceil_h,slab_owner,roof_owner,area,seed`), `host`,
+  `tower`; some are gallery annexes (`annex=true`). They share the
+  ROOM_CLASS record shape/metatable where safe but are not yet in
+  `LEVEL.rooms` for gameplay/quest iteration.
+- **LEVEL.storeys** - `rooms` (deprecated upper-only compatibility view),
+  `links` (stair, door, bridge, crossing) and `towers`. `LEVEL.mezzanines` is
+  the legacy single-room platform list. `LEVEL.tak4_crossings` holds raised
+  room crossings.
 - **TAK4_FACILITY** - room profiles/fixtures/movers/routes; recorded fixtures
   and movers include `z1..z2` bounds plus XY extents.
-- **TAK4_ROOMS** (in `vertical_4TAK.lua`) - centralized room iteration /
+- **TAK4_ROOMS** (in `vertical_4TAK.lua`) - canonical story collection sync
+  (`sync_story_collection`, `story_collection`), upper-story view
+  (`upper_story_rooms`), room iteration, ownership/story-field helpers and
   exposure facade for migrating story rooms to parity.
 
 Ownership rules:
@@ -121,7 +143,8 @@ Ownership rules:
   sealing, roads, ground fixtures/routes and horizontal growth use
   `:base_area()`.
 - Upper geometry uses explicit elevations/spans; do not infer elevation from
-  room number or "first story" special cases.
+  room number, `story_index` or "first story" special cases. Ground datum is
+  stored separately from signed `story_index` (surface story is 0).
 - Growing upper wings must not modify the host room or ground-level graph.
 - Bridges are planned as a separate pass after upper growth; upper growth must
   not require a bridge.

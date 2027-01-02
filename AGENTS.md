@@ -42,7 +42,7 @@ doc before editing.
 | `scripts/quest.lua`, `monster.lua`, `item.lua`, `arc_4TAK.lua`, `ambience_4TAK.lua` | Quests/reachability/layout metrics, encounter and pickup placement, encounter arc/interest, ambience. |
 | `scripts/level.lua` | Level lifecycle, `Level_build_it` stage order, retries, balance report. |
 | `scripts/geometry_4TAK.lua`, `prefab_4TAK.lua`, `prefab.lua` | Brush/geometry helpers and prefab definitions/selection. |
-| `scripts/story_context_4TAK.lua` | Stage B1 story-local renderer/prefab context (`TAK4_STORY_CONTEXT`, `TAK4_ROOMS.render_context`), story chunk/edge population and shared story shell rendering. |
+| `scripts/story_context_4TAK.lua` | Stage B1/B2 story-local renderer/prefab context (`TAK4_STORY_CONTEXT`, `TAK4_ROOMS.render_context`), story chunk/edge population, shared shell wall/trim rendering, exposed-edge window prefabs and 192-wide door arch frames. |
 | `games/4TAK/` | Game data: themes/materials, monsters/weapons/pickups, params, levels, prefabs/fabs, showcase. |
 | `source/` | C++ generator/export code (including `4TAK_map.cc`, checker headers). |
 | `tools/4TAKbrush/` | Node map checkers, Lua unit tests, map inspection helpers; durable fixtures live in `tools/4TAKbrush/fixtures/`. |
@@ -136,10 +136,14 @@ before `TAK4_VERTICAL.index` use span lookup/fallback in `vertical_4TAK.lua`.
 - **TAK4_STORY_CONTEXT** (in `story_context_4TAK.lua`, also
   `TAK4_ROOMS.render_context`) - explicit story/base renderer-prefab context:
   grid lookup, cells, signed story index/ground datum, materials, area view,
-  chunks/edges and exposure; `TAK4_STOREYS.build` publishes structural slots
+  chunks/edges and per-cell exposure (`exposure.cell_dirs`);
+  `TAK4_STOREYS.build` publishes structural slots, stair cuts and plate cells,
   and `Render_chunk` consumes story chunks through shared
-  `TAK4_GEOMETRY.slab`/`build_walls`. Stage B1 is structural/plain; stage B2
-  adds richer prefab/window/skinning parity.
+  `TAK4_GEOMETRY.slab`/`build_walls` plus exposed-edge window prefabs and
+  192-wide door arch frames via shared `Fab_pick`/`Fabricate` (stage B2).
+  Base rooms keep their existing window/prefab path and RNG stream. Story
+  prefab parity is architectural only; gameplay/quest budgets remain stage D
+  and below-ground stories remain deferred.
 - **TAK4_FACILITY** - room profiles/fixtures/movers/routes; recorded fixtures
   and movers include `z1..z2` bounds plus XY extents.
 - **TAK4_ROOMS** (in `vertical_4TAK.lua`) - canonical story collection sync

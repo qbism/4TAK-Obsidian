@@ -39,7 +39,7 @@ lua tools/4TAKbrush/test_story_context.lua
 | `test_vertical.lua` | Base vs `area_at(z)` ownership, `space_at`, `spaces_in`, diagonal seed `.top`, explicit span-area precedence, edge window elevation and legacy edge fallback; story-room data model: canonical `LEVEL.story_rooms` base+story refs/no duplicates, signed `story_index` including negative helper/datum, surface story 0, floor/ceil/ownership fields, story-local `story_chunks`/`story_edges`, deprecated `LEVEL.storeys.rooms` alias refs. |
 | `test_bridges.lua` | Tower bridge planning on both axes, equal-level and stair-bridge rises (16/128/192), gallery-edge expanded bounds, and rejection of locked/blocked/overlapping/obstructed/low spans. |
 | `test_city.lua` | City structural wall texture (`e3u1/window4_1`) face-content override for solid brushes only. |
-| `test_story_context.lua` | Stage B1: base-adapter vs story context lookup with global `SEEDS=nil` (including signed negative `story_index`/explicit datum), `story_chunks`/`story_edges` population from cells/walls/openings/doors, automatic story exposure refresh + window eligibility, and `TAK4_STOREYS.build` structural slots without direct shell emission plus one-time shared story render consumption. |
+| `test_story_context.lua` | Stages B1/B2: base-adapter vs story context lookup with global `SEEDS=nil` (including signed negative `story_index`/explicit datum), `story_chunks`/`story_edges` population from cells/walls/openings/doors/stair cuts, per-cell exposure metadata (`exposure.cell_dirs`) + window eligibility, `TAK4_STOREYS.build` structural slots/shell cells without direct shell emission, shared story render consumption, and B2 prefab parity: exposed story boundary windows only (never sealed/dividers/excluded openings or stair cuts), theme/material `Fab_pick`/`Fabricate` skins through the shared pipeline, wall cuts/lintels, non-blocking 192-wide arch frames without mutating door links, no global `SEEDS/SEED_W/SEED_H` reads, and base rooms unaffected. |
 
 These tests stub `gui`/`GAME` and use synthetic seeds; they do not run a real
 generation or emit geometry.
@@ -192,7 +192,9 @@ Generation logs use stable prefixes. Grep the portion after the last
 `RETRYING MAP`:
 
 - `4TAK storeys:` storey plates, floor heights, clearance, stair direction,
-  tower id and entry/wing room chain.
+  tower id and entry/wing room chain. (Story windows/door arches are emitted
+  through the normal prefab pipeline and checked by exported solids plus the
+  Lua story-context tests; no extra log prefix is required.)
 - `4TAK annex:` upper gallery footprint, core bounds, floor/roof and doorway
   count.
 - `4TAK bridge:` tower bridge id, endpoints, elevations, axis, bounds and

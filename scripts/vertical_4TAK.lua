@@ -529,6 +529,7 @@ function TAK4_ROOMS.exposure(LEVEL,R,ctx_or_grid)
   local seeds,ctx = resolve_exposure_input(LEVEL,ctx_or_grid)
   if type(seeds) ~= "table" and ctx then seeds = ctx.grid end
   local dirs={}
+  local cell_dirs={}
   local priority={open=1,sky=2,yard=3}
   local function mark(dir,kind)
     local old=dirs[dir]
@@ -539,10 +540,16 @@ function TAK4_ROOMS.exposure(LEVEL,R,ctx_or_grid)
       local z = R.floor_h
       if z == nil then z = cell.floor_h end
       if z ~= nil then
+        local bydir
         for _,dir in ipairs(CARDINAL_DIRS) do
           local kind = classify_exposure(LEVEL,R,cell,z,dir,seeds,ctx)
-          if kind then mark(dir,kind) end
+          if kind then
+            mark(dir,kind)
+            bydir = bydir or {}
+            bydir[dir] = kind
+          end
         end
+        if bydir then cell_dirs[cell] = bydir end
       end
     end
   end
@@ -552,11 +559,24 @@ function TAK4_ROOMS.exposure(LEVEL,R,ctx_or_grid)
     if kind=="sky" then has_sky=true end
     if kind=="open" or kind=="sky" then has_open=true end
   end
-  R.exposure={dirs=dirs,has_open=has_open,has_yard=has_yard,has_sky=has_sky}
+  R.exposure={dirs=dirs,cell_dirs=cell_dirs,has_open=has_open,has_yard=has_yard,has_sky=has_sky}
   R.has_open_edges=has_open
   R.has_yard_edges=has_yard
   R.has_sky_edges=has_sky
   return R.exposure
+end
+
+-- Classify one story-cell border direction with explicit context/grid lookup.
+-- Returns "open", "sky", "yard" or nil (sealed/unknown). Never reads global
+-- SEEDS/SEED_W/SEED_H when a context is supplied.
+function TAK4_ROOMS.classify_exposure(LEVEL,R,cell,dir,ctx_or_grid)
+  if type(cell) ~= "table" then return nil end
+  local seeds,ctx = resolve_exposure_input(LEVEL,ctx_or_grid)
+  if type(seeds) ~= "table" and ctx then seeds = ctx.grid end
+  local z = type(R) == "table" and R.floor_h or nil
+  if z == nil then z = cell.floor_h end
+  if z == nil then return nil end
+  return classify_exposure(LEVEL,R,cell,z,dir,seeds,ctx)
 end
 
 function TAK4_ROOMS.refresh_room(LEVEL,R,ctx_or_grid)

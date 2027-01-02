@@ -233,8 +233,19 @@ room clusters, not as isolated-room fallbacks.
   for render/prefab helpers, populated `story_chunks`/`story_edges`, shared
   `Render_chunk`/geometry/material path for upper floors/ceilings/walls, and
   per-story exposure refreshed at index with a window-eligibility helper.
-  `TAK4_STOREYS.build` now owns structural slots/opening cuts only; B2 adds
-  richer prefab/window/skinning parity on that context.
+  `TAK4_STOREYS.build` now owns structural slots/opening cuts only.
+- Landed story prefab/window/door-frame/skinning parity (stage B2): per-cell
+  exposure (`exposure.cell_dirs`) drives existing window prefabs on exposed
+  story boundary edges through shared `Fab_pick`/`Fabricate` with story
+  material skins; sealed edges, interior dividers, stair cuts and bridge
+  mouths stay opaque. Full-height story wall runs use shared `build_walls`
+  bays/trim; exposed window cells cut wall runs (with a top lintel on taller
+  stories) and 192-wide story door links get non-blocking arch frames without
+  changing link spans. Story prefab picks use an isolated deterministic RNG
+  stream; base rooms keep their existing window/prefab path. Remaining gaps
+  are architectural-only story dressing (no gameplay prefabs/budgets, floor/
+  ceiling content prefabs or door-leaf entities), below-ground stories
+  (stage C deferred) and stage D gameplay/quest parity.
 
 ### 2. Variable-pitch upper plates - landed
 

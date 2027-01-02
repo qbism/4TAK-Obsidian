@@ -448,6 +448,7 @@ function V.build(LEVEL, SEEDS, plate, plan, material)
   local annex_room = plan.annex and new_room({annex=true})
   plate.name,plate.entry = "STOREY_"..plate.id,entry
   local cell_room = {}
+  local shell_cells = {}
   local function register(S,sz,owner,ceiling,slab_owner,roof_owner)
     local floor = upper + (sz-level)*V.pitch
     local cell = {sx=S.sx, sy=S.sy, sz=sz, room=owner, floor_h=floor,
@@ -483,6 +484,7 @@ function V.build(LEVEL, SEEDS, plate, plan, material)
       end
       local cell = register(S,level,room,roof,room,A.room)
       table.insert(room.cells,cell)
+      table.insert(shell_cells,cell)
       table.insert(plate.seeds,S)
       S.must_walk = true
     end
@@ -557,10 +559,12 @@ function V.build(LEVEL, SEEDS, plate, plan, material)
     table.insert(openings,op)
   end
   local door_ops = {}
-  local function wall_run(dir,line,a,b,z1,z2)
+  local function wall_run(dir,line,a,b,z1,z2,plain)
     if b<=a or z2<=z1 then return end
+    -- Full-height runs keep the shared prefab/material/bay path enabled;
+    -- lintels above openings stay plain so trim never crowds a doorway.
     table.insert(walls,{dir=dir,outside=line,u1=a,u2=b,z1=z1,z2=z2,
-      plain=true,material=material,key=table.concat({dir,line,z1,z2},":")})
+      plain=plain == true,material=material,key=table.concat({dir,line,z1,z2},":")})
   end
   local function wall(dir,line,a,b)
     local cuts = {}
@@ -577,7 +581,7 @@ function V.build(LEVEL, SEEDS, plate, plan, material)
     local cursor = a
     for _,cut in ipairs(cuts) do
       if cursor < cut.u1 then wall_run(dir,line,cursor,cut.u1,upper,roof) end
-      wall_run(dir,line,cut.u1,cut.u2,upper+144,roof)
+      wall_run(dir,line,cut.u1,cut.u2,upper+144,roof,true)
       cursor = math.max(cursor,cut.u2)
     end
     if cursor < b then wall_run(dir,line,cursor,b,upper,roof) end
@@ -670,12 +674,34 @@ function V.build(LEVEL, SEEDS, plate, plan, material)
   for _, w in ipairs(walls) do
     w.room = wall_room(w)
   end
+  -- Explicit stair-cut intervals on the stair-facing outer wall. Story edge
+  -- dressing uses these (with openings/doors) to keep 192-wide passages clear.
+  local function outer_wall_line(dir)
+    if dir == 2 then return y + 8 end
+    if dir == 8 then return Y - 8 end
+    if dir == 4 then return x + 8 end
+    return X - 8
+  end
+  local stair_cuts = {}
+  do
+    local dir = stair.dir
+    local line = outer_wall_line(dir)
+    if plan.turn then
+      table.insert(stair_cuts,{dir=dir,line=line,u1=mid-224,u2=mid-32})
+      table.insert(stair_cuts,{dir=dir,line=line,u1=mid+32,u2=mid+224})
+    elseif stair.center and stair.width then
+      table.insert(stair_cuts,{dir=dir,line=line,
+        u1=stair.center-stair.width/2,u2=stair.center+stair.width/2})
+    end
+  end
   local shell = {
     walls = walls,
     slab = slab_slot,
     materials = mats,
     openings = openings,
     doors = plate.doors,
+    stair_cuts = stair_cuts,
+    cells = shell_cells,
   }
   plate.story_shell = shell
   plate.slab_slot = slab_slot
@@ -684,6 +710,7 @@ function V.build(LEVEL, SEEDS, plate, plan, material)
     local common = {
       grid = SEEDS, materials = mats, host_area = A,
       walls = walls, openings = openings, doors = plate.doors,
+      stair_cuts = stair_cuts,
     }
     local function publish(R, extra)
       local data = {}

@@ -1,11 +1,11 @@
--- 4TAK story-local renderer/prefab context (stage B1).
+-- 4TAK story-local renderer/prefab context (stages B1/B2).
 --
 -- A story context makes the renderer and prefab-facing helpers independent of
 -- the global 2D SEEDS grid and of base-area assumptions. It carries:
 --   * an explicit seed-grid lookup (grid/grid_w/grid_h; never global SEEDS),
 --   * the story room's cells, floor/ceil Z, signed story_index and ground datum,
 --   * room/area views, materials, chunks and edges,
---   * exposure metadata and window eligibility hooks.
+--   * exposure metadata and per-cell window eligibility hooks.
 --
 -- Base rooms use the same context shape through the base adapter
 -- (TAK4_STORY_CONTEXT.base / TAK4_ROOMS.render_context) so shared render
@@ -16,6 +16,9 @@
 --   point for both base and story rooms.
 --   Story renderer entry: TAK4_STORY_CONTEXT.render_chunk(LEVEL, chunk, ctx)
 --   called by Render_chunk for story-local chunks.
+--   Stage B2 shell dressing: plan_shell / render_openings / window_transform /
+--   frame_transform emit exposed-edge window prefabs and 192-wide door arch
+--   frames through shared Fab_pick/Fabricate with story material skins.
 --
 -- See docs/4TAK-data-contracts.md for STORY_ROOM/STORY_CHUNK/STORY_EDGE and
 -- renderer context contracts.
@@ -651,6 +654,487 @@ function C.populate(LEVEL, R, data)
 end
 
 -- ------------------------------------------------------------------------
+-- Story prefab/edge parity (stage B2)
+-- ------------------------------------------------------------------------
+
+-- Per-cell exposure lookup. Uses the refreshed story exposure metadata
+-- (R.exposure.cell_dirs) with an explicit-context classification fallback;
+-- never a global SEEDS/SEED_W/SEED_H lookup.
+function C.edge_exposure_kind(ctx, cell, dir)
+  local R = ctx and ctx.room
+  local exp = R and R.exposure
+  if type(exp) ~= "table" then return nil end
+  local cell_dirs = exp.cell_dirs
+  if type(cell_dirs) == "table" then
+    local mcell = cell
+    if ctx and ctx.cell_of_seed and type(cell) == "table" and cell.seed then
+      mcell = ctx:cell_of_seed(cell.seed) or cell
+    end
+    local d = cell_dirs[cell] or cell_dirs[mcell]
+    return type(d) == "table" and d[dir] or nil
+  end
+  if cell and TAK4_ROOMS and TAK4_ROOMS.classify_exposure then
+    return TAK4_ROOMS.classify_exposure(ctx and ctx.LEVEL, R, cell, dir, ctx)
+  end
+  return nil
+end
+
+function C.edge_window_eligible(ctx, cell, dir)
+  local kind = C.edge_exposure_kind(ctx, cell, dir)
+  return (kind ~= nil and C.WINDOW_EXPOSURE[kind] == true), kind
+end
+
+local function story_interval_overlaps(a, b, u1, u2)
+  return u1 < b - 0.01 and a < u2 - 0.01
+end
+
+local function story_overlap_any(list, dir, line, a, b)
+  if type(list) ~= "table" then return false end
+  for _,it in ipairs(list) do
+    if type(it) == "table" then
+      local d = it.dir
+      local l = it.line
+      local u1, u2 = it.u1, it.u2
+      if u1 == nil and type(it.center) == "number" and type(it.width) == "number" then
+        u1, u2 = it.center - it.width / 2, it.center + it.width / 2
+      end
+      if d == dir and type(l) == "number" and math.abs(l - line) <= 1.5 and
+         type(u1) == "number" and type(u2) == "number" and
+         story_interval_overlaps(a, b, u1, u2) then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+-- Story plate outer walls sit 8 units inside the seed boundary on their
+-- centerline; cells are matched to their own boundary walls this way.
+local function story_cell_wall_line(S, dir)
+  if dir == 2 then return S.y1 + 8 end
+  if dir == 8 then return S.y2 - 8 end
+  if dir == 4 then return S.x1 + 8 end
+  if dir == 6 then return S.x2 - 8 end
+end
+
+local function story_cell_u_span(S, dir)
+  if dir == 2 or dir == 8 then return S.x1, S.x2 end
+  return S.y1, S.y2
+end
+
+local function story_room_context(LEVEL, base_ctx, R, cache)
+  if not R or (base_ctx and R == base_ctx.room) then return base_ctx end
+  if cache and cache[R] then return cache[R] end
+  local mats = type(R.story_materials) == "table" and R.story_materials
+    or (base_ctx and base_ctx.materials)
+  local cctx = C.for_room(LEVEL, R, {
+    grid = base_ctx and base_ctx.grid,
+    grid_w = base_ctx and base_ctx.grid_w,
+    grid_h = base_ctx and base_ctx.grid_h,
+    host_area = R.host_area or (base_ctx and base_ctx.host_area),
+    materials = mats,
+  })
+  if cache then cache[R] = cctx end
+  return cctx
+end
+
+local function story_window_group(LEVEL, rctx, cell)
+  local R = cell and cell.room or (rctx and rctx.room)
+  local zone = R and R.zone
+  local host = rctx and rctx.host_area
+  if not (zone and zone.window_group) and host then
+    zone = host.zone or zone
+  end
+  if not (zone and zone.window_group) and rctx then
+    local view = rctx:area_view()
+    zone = view and view.zone or zone
+  end
+  if zone and zone.window_group then return zone.window_group end
+  local theme = R and R.theme
+  if not theme and THEME then theme = THEME end
+  local groups = theme and theme.window_groups
+  if type(groups) == "table" then
+    local keys = {}
+    for k, v in pairs(groups) do
+      if type(k) == "string" and type(v) == "number" and v > 0 then
+        keys[#keys + 1] = k
+      end
+    end
+    table.sort(keys)
+    if #keys > 0 then
+      local id = math.abs((R and R.id) or 0)
+      return keys[1 + (id % #keys)]
+    end
+  end
+  return nil
+end
+
+local function story_wall_prefix(LEVEL)
+  local name = LEVEL and LEVEL.theme_name
+  if name == "4TAKcity" then return "tak4_city_" end
+  if name == "4TAKindustrial" then return "tak4_ind_" end
+  return "tak4_base_"
+end
+
+local function story_prefab_skin(rctx, material, prefix)
+  local m = (rctx and rctx.materials) or {}
+  local wall = material or m.wall
+  local floor = m.floor or wall
+  local ceil = m.ceil or wall
+  return {
+    wall = wall,
+    outer = wall,
+    floor = floor,
+    floor2 = floor,
+    ceil = ceil,
+    ceil2 = ceil,
+    trim = prefix and (prefix .. "trim") or nil,
+    panel = prefix and (prefix .. "trim") or nil,
+  }
+end
+
+-- Deterministic story-shell prefab plan: exposed boundary windows and
+-- 192-wide door frames plus the wall runs with window openings cut out.
+-- Uses only story context/grid lookups and the shared Fab_pick selection.
+function C.plan_shell(LEVEL, ctx, shell)
+  if type(shell) ~= "table" then
+    return { windows = {}, frames = {}, cut_walls = {} }
+  end
+  if shell._story_plan then return shell._story_plan end
+  local plan = {
+    windows = {},
+    frames = {},
+    cut_walls = type(shell.walls) == "table" and shell.walls or {},
+  }
+  if type(Fab_pick) ~= "function" or type(Fabricate) ~= "function" or
+     type(PREFABS) ~= "table" then
+    shell._story_plan = plan
+    return plan
+  end
+  local walls = type(shell.walls) == "table" and shell.walls or {}
+  local cells = {}
+  local seen_cells = {}
+  local function add_cell(cell)
+    if type(cell) == "table" and cell.seed and not seen_cells[cell] then
+      seen_cells[cell] = true
+      cells[#cells + 1] = cell
+    end
+  end
+  if type(shell.cells) == "table" then
+    for _,cell in ipairs(shell.cells) do add_cell(cell) end
+  end
+  if type(ctx.cells) == "table" then
+    for _,cell in ipairs(ctx.cells) do add_cell(cell) end
+  end
+  for _,w in ipairs(walls) do
+    local R = w.room
+    if type(R) == "table" and type(R.cells) == "table" then
+      for _,cell in ipairs(R.cells) do add_cell(cell) end
+    end
+  end
+
+  local room_ctx_cache = {}
+  local candidates = {}
+  for _,cell in ipairs(cells) do
+    local S = cell.seed
+    if type(S) == "table" and not S.diagonal and not S.top then
+      local R = cell.room or (ctx and ctx.room)
+      local rctx = story_room_context(LEVEL, ctx, R, room_ctx_cache)
+      local floor_h = cell.floor_h or (R and R.floor_h) or (rctx and rctx.floor_h)
+      local ceil_h = cell.ceil_h or (R and R.ceil_h) or (rctx and rctx.ceil_h)
+      if rctx and floor_h and ceil_h and ceil_h - floor_h >= 143.5 then
+        for _,dir in ipairs(CARDINAL_DIRS) do
+          local eligible = C.edge_window_eligible(rctx, cell, dir)
+          if eligible then
+            local line = story_cell_wall_line(S, dir)
+            local u1, u2 = story_cell_u_span(S, dir)
+            for _,w in ipairs(walls) do
+              if w.dir == dir and type(w.outside) == "number" and
+                 math.abs(w.outside - line) <= 0.5 and
+                 w.z1 <= floor_h + 0.5 and w.z2 >= ceil_h - 0.5 then
+                local a, b = math.max(w.u1, u1), math.min(w.u2, u2)
+                if b - a >= 112 then
+                  -- Leave a slim mullion of structural wall on each side.
+                  local ca, cb = a + 8, b - 8
+                  if cb - ca >= 64 and
+                     not story_overlap_any(shell.openings, dir, line, ca, cb) and
+                     not story_overlap_any(shell.doors, dir, line, ca, cb) and
+                     not story_overlap_any(shell.stair_cuts, dir, line, ca, cb) then
+                    candidates[#candidates + 1] = {
+                      dir = dir, line = line, u1 = ca, u2 = cb,
+                      cell = cell, room = R, rctx = rctx, wall = w,
+                      z = floor_h, floor_h = floor_h, ceil_h = ceil_h,
+                      material = w.material or (rctx.materials and rctx.materials.wall),
+                    }
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  table.sort(candidates, function(a, b)
+    if a.line ~= b.line then return a.line < b.line end
+    if a.dir ~= b.dir then return a.dir < b.dir end
+    if a.u1 ~= b.u1 then return a.u1 < b.u1 end
+    return tostring(a.room and a.room.id or "") < tostring(b.room and b.room.id or "")
+  end)
+
+  local cuts = {}
+  local windows = {}
+  for _,cand in ipairs(candidates) do
+    local reqs = {
+      kind = "window",
+      where = "edge",
+      seed_w = 1,
+      group = story_window_group(LEVEL, cand.rctx, cand.cell),
+      height = math.max(128, cand.ceil_h - cand.floor_h),
+    }
+    local def = Fab_pick(LEVEL, reqs, "none_ok")
+    if not def and reqs.group then
+      reqs.group = nil
+      def = Fab_pick(LEVEL, reqs, "none_ok")
+    end
+    if def then
+      cand.def = def
+      cand.deep = type(def.deep) == "number" and def.deep or 16
+      cand.over = type(def.over) == "number" and def.over or 16
+      windows[#windows + 1] = cand
+      cuts[cand.wall] = cuts[cand.wall] or {}
+      table.insert(cuts[cand.wall], {a = cand.u1, b = cand.u2, z = cand.floor_h})
+    end
+  end
+
+  if next(cuts) then
+    local out_walls = {}
+    for _,w in ipairs(walls) do
+      local list = cuts[w]
+      if not list then
+        out_walls[#out_walls + 1] = w
+      else
+        table.sort(list, function(a, b) return a.a < b.a end)
+        local cursor = w.u1
+        local pieces = 0
+        local function add_piece(a, b, z1, z2)
+          if b <= a + 0.01 or z2 <= z1 + 0.01 then return end
+          pieces = pieces + 1
+          local piece = {}
+          for k, v in pairs(w) do piece[k] = v end
+          piece.u1, piece.u2, piece.z1, piece.z2 = a, b, z1, z2
+          piece.key = tostring(w.key or (w.dir .. ":" .. w.outside)) ..
+            ":" .. z1 .. ":" .. z2 .. ":" .. pieces
+          out_walls[#out_walls + 1] = piece
+        end
+        for _,cut in ipairs(list) do
+          if cursor < cut.a - 0.01 then
+            add_piece(cursor, cut.a, w.z1, w.z2)
+          end
+          local top = cut.z + 144
+          if w.z2 > top + 0.5 then
+            add_piece(cut.a, cut.b, math.max(w.z1, top), w.z2)
+          end
+          cursor = math.max(cursor, cut.b)
+        end
+        if cursor < w.u2 - 0.01 then
+          add_piece(cursor, w.u2, w.z1, w.z2)
+        end
+      end
+    end
+    plan.cut_walls = out_walls
+  end
+  plan.windows = windows
+
+  -- Door frames: only 192-wide story door links get the shared arch prefab.
+  local doors = {}
+  local seen_doors = {}
+  local function add_door(d, bucket_dir, bucket_line)
+    if type(d) ~= "table" then return end
+    local dir = d.dir or bucket_dir
+    local line = d.line or bucket_line
+    local center, width = d.center, d.width
+    if type(dir) ~= "number" or type(line) ~= "number" or
+       type(center) ~= "number" or type(width) ~= "number" then
+      return
+    end
+    if math.abs(width - 192) > 0.5 then return end
+    local key = table.concat({
+      tostring(dir), tostring(line), tostring(center),
+      tostring(d.from and d.from.id or ""),
+      tostring(d.to and d.to.id or ""),
+    }, ":")
+    if seen_doors[key] then return end
+    seen_doors[key] = true
+    doors[#doors + 1] = {
+      dir = dir, line = line, center = center, width = width,
+      floor_h = d.floor_h, from = d.from, to = d.to,
+    }
+  end
+  if type(shell.doors) == "table" and #shell.doors > 0 then
+    for _,door in ipairs(shell.doors) do add_door(door) end
+  else
+    local scanned = {}
+    local function scan_room(R)
+      if type(R) ~= "table" or scanned[R] then return end
+      scanned[R] = true
+      local edges = R.story_edges
+      if type(edges) == "table" and type(edges.floor) == "table" then
+        for bdir, byline in pairs(edges.floor) do
+          if type(byline) == "table" then
+            for line, bucket in pairs(byline) do
+              if type(bucket) == "table" and type(bucket.doors) == "table" then
+                for _,door in ipairs(bucket.doors) do add_door(door, bdir, line) end
+              end
+            end
+          end
+        end
+      end
+    end
+    scan_room(ctx and ctx.room)
+    for _,w in ipairs(walls) do scan_room(w.room) end
+    for _,cell in ipairs(cells) do scan_room(cell.room) end
+  end
+
+  local frames = {}
+  for _,door in ipairs(doors) do
+    local R = (type(door.from) == "table" and door.from.is_story_room and door.from)
+      or (type(door.to) == "table" and door.to.is_story_room and door.to)
+      or (ctx and ctx.room)
+    local rctx = story_room_context(LEVEL, ctx, R, room_ctx_cache)
+    local floor_h = door.floor_h or (R and R.floor_h) or (rctx and rctx.floor_h)
+    local ceil_h = (R and R.ceil_h) or (rctx and rctx.ceil_h)
+    if rctx and floor_h and ceil_h and ceil_h - floor_h >= 143.5 then
+      local reqs = {
+        kind = "arch", where = "edge", seed_w = 2,
+        height = math.max(128, ceil_h - floor_h),
+        env = (type(R) == "table" and type(R.get_env) == "function")
+          and R:get_env() or "building",
+      }
+      if R and R.theme and R.theme.theme_override then
+        reqs.theme_override = R.theme.theme_override
+      end
+      local def = Fab_pick(LEVEL, reqs, "none_ok")
+      local function fits_144(d)
+        return d and (tonumber(d.bound_z2) or tonumber(d.height) or 144) <= 144.5
+      end
+      if not fits_144(def) then
+        def = nil
+        for _,name in ipairs({"TAK4_Arch_1", "TAK4_Arch_Postarch",
+                               "TAK4_Arch_Widearch", "TAK4_Arch_Steppedarch"}) do
+          local d = PREFABS and PREFABS[name]
+          if fits_144(d) and (d.use_prob or d.prob or 0) > 0 then
+            def = d
+            break
+          end
+        end
+      end
+      if def then
+        frames[#frames + 1] = {
+          door = door, dir = door.dir, line = door.line,
+          center = door.center, width = door.width, z = floor_h,
+          room = R, rctx = rctx,
+          material = (rctx and rctx.materials and rctx.materials.wall) or "wall",
+          deep = type(def.deep) == "number" and def.deep or 16,
+          over = type(def.over) == "number" and def.over or 16,
+          def = def,
+        }
+      end
+    end
+  end
+  table.sort(frames, function(a, b)
+    if a.dir ~= b.dir then return a.dir < b.dir end
+    if a.line ~= b.line then return a.line < b.line end
+    return a.center < b.center
+  end)
+  plan.frames = frames
+  shell._story_plan = plan
+  return plan
+end
+
+function C.window_transform(win)
+  if type(Trans) ~= "table" or type(Trans.box_transform) ~= "function" then
+    return nil
+  end
+  local dir, line, a, b, z = win.dir, win.line, win.u1, win.u2, win.z
+  if type(dir) ~= "number" or type(line) ~= "number" or
+     type(a) ~= "number" or type(b) ~= "number" or type(z) ~= "number" then
+    return nil
+  end
+  local deep = win.deep or 16
+  local over = win.over or 16
+  if deep <= 0 then deep = 16 end
+  if over <= 0 then over = 16 end
+  local x1, y1, x2, y2
+  if dir == 2 then
+    x1, x2 = a, b ; y1, y2 = line - over, line + deep
+  elseif dir == 8 then
+    x1, x2 = a, b ; y1, y2 = line - deep, line + over
+  elseif dir == 4 then
+    y1, y2 = a, b ; x1, x2 = line - over, line + deep
+  elseif dir == 6 then
+    y1, y2 = a, b ; x1, x2 = line - deep, line + over
+  else
+    return nil
+  end
+  return Trans.box_transform(x1, y1, x2, y2, z, dir)
+end
+
+function C.frame_transform(fr)
+  if type(Trans) ~= "table" or type(Trans.box_transform) ~= "function" then
+    return nil
+  end
+  local dir, line, center, z = fr.dir, fr.line, fr.center, fr.z
+  if type(dir) ~= "number" or type(line) ~= "number" or
+     type(center) ~= "number" or type(z) ~= "number" then
+    return nil
+  end
+  local deep = fr.deep or 16
+  local over = fr.over or 16
+  if deep <= 0 then deep = 16 end
+  if over <= 0 then over = 16 end
+  local a, b = center - 128, center + 128
+  local x1, y1, x2, y2
+  if dir == 2 then
+    x1, x2 = a, b ; y1, y2 = line - over, line + deep
+  elseif dir == 8 then
+    x1, x2 = a, b ; y1, y2 = line - deep, line + over
+  elseif dir == 4 then
+    y1, y2 = a, b ; x1, x2 = line - over, line + deep
+  elseif dir == 6 then
+    y1, y2 = a, b ; x1, x2 = line - deep, line + over
+  else
+    return nil
+  end
+  return Trans.box_transform(x1, y1, x2, y2, z, dir)
+end
+
+-- Emit story window/overlook prefabs and door-frame arches through the shared
+-- Fabricate/material/skinning pipeline. Returns the cached shell plan.
+function C.render_openings(LEVEL, ctx, shell, plan)
+  if type(shell) ~= "table" then return nil end
+  plan = plan or C.plan_shell(LEVEL, ctx, shell)
+  if plan.emitted or type(Fabricate) ~= "function" then return plan end
+  plan.emitted = true
+  local prefix = story_wall_prefix(LEVEL)
+  for _,win in ipairs(plan.windows or {}) do
+    local T = win.def and C.window_transform(win)
+    if T then
+      local skin = story_prefab_skin(win.rctx, win.material, prefix)
+      Fabricate(LEVEL, win.room, win.def, T, { skin })
+    end
+  end
+  for _,fr in ipairs(plan.frames or {}) do
+    local T = fr.def and C.frame_transform(fr)
+    if T then
+      local skin = story_prefab_skin(fr.rctx, fr.material, prefix)
+      Fabricate(LEVEL, fr.room, fr.def, T, { skin })
+    end
+  end
+  return plan
+end
+
+-- ------------------------------------------------------------------------
 -- Story renderer entry points (called by Render_chunk / Render_all_chunks)
 -- ------------------------------------------------------------------------
 
@@ -666,10 +1150,10 @@ local function emit_story_box(LEVEL, slot)
 end
 
 -- Render one story-local chunk through the shared geometry/material path.
--- B1 emits the structural plate slab / roof cap and the structural wall shell
--- (jambs, headers, dividers, stair cuts) with story-context materials.
--- B2 hook: C.render_shell_hook(LEVEL, ctx, chunk) and C.render_openings(...)
--- add prefab dressing, window selection and door/opening frames.
+-- Structural slab/roof and the shell wall runs use the shared
+-- TAK4_GEOMETRY slab/build_walls prefab+material pipeline; exposed boundary
+-- edges add windows and 192-wide door links add non-blocking arch frames via
+-- shared Fab_pick/Fabricate with explicit story context materials.
 function C.render_chunk(LEVEL, chunk, ctx)
   if type(chunk) ~= "table" then return end
   local R = chunk.story_room
@@ -677,14 +1161,37 @@ function C.render_chunk(LEVEL, chunk, ctx)
   ctx = ctx or C.for_room(LEVEL, R)
   if chunk.kind == "story_floor" then
     if chunk.slot == "plate_slab" then
-      emit_story_box(LEVEL, chunk.slab)
       local shell = chunk.shell or R.story_shell
-      if shell then
-        if type(shell.walls) == "table" and #shell.walls > 0 and
-           TAK4_GEOMETRY and TAK4_GEOMETRY.build_walls then
-          TAK4_GEOMETRY.build_walls(LEVEL, ctx:area_view(), shell.walls)
+      local function emit_shell()
+        emit_story_box(LEVEL, chunk.slab)
+        local plan
+        local walls = shell and shell.walls or nil
+        if shell then
+          plan = C.plan_shell(LEVEL, ctx, shell)
+          if plan and plan.cut_walls then walls = plan.cut_walls end
         end
-        if C.render_openings then C.render_openings(LEVEL, ctx, shell) end
+        if type(walls) == "table" and #walls > 0 and
+           TAK4_GEOMETRY and TAK4_GEOMETRY.build_walls then
+          TAK4_GEOMETRY.build_walls(LEVEL, ctx:area_view(), walls)
+        end
+        if shell and C.render_openings then
+          C.render_openings(LEVEL, ctx, shell, plan)
+        end
+      end
+      -- Keep story prefab selection deterministic and isolated from the
+      -- base-room RNG stream; the same seed/ID always yields the same shell.
+      if type(rand) == "table" and type(rand.with_stream) == "function" then
+        local key = table.concat({
+          "tak4-story-render",
+          tostring(LEVEL and LEVEL.id or 0),
+          tostring(LEVEL and LEVEL.tak4_retry or 0),
+          tostring(R.id or ""),
+          tostring(ctx.story_index or 0),
+          tostring(ctx.floor_h or 0),
+        }, ":")
+        rand.with_stream(key, emit_shell)
+      else
+        emit_shell()
       end
     end
   elseif chunk.kind == "story_ceil" then

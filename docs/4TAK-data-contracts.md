@@ -307,7 +307,7 @@ annex. Names/ids stay stable: `name = STOREY_ROOM_<id>` and
 | `story_chunks` | yes | Story-local chunk context container: `{floor={}, ceil={}, liquid={}}`. Empty at creation, populated during construction by `TAK4_STORY_CONTEXT.populate` from the room's cells; never global `SEEDS` lookups. Base records keep it empty. |
 | `story_edges` | yes | Story-local edge context container keyed by direction then line: `{floor={}, ceil={}}` (`[dir][line] -> bucket`), populated during construction from cells/walls/openings/doors; base records keep it empty. |
 | `story_materials` | optional | Resolved `{wall,floor,ceil}` materials captured by the storey builder for shared story rendering. |
-| `story_shell` | optional | Entry-room structural shell record `{walls,slab,materials,openings,doors}` emitted once by the shared story renderer. |
+| `story_shell` | optional | Entry-room structural shell record `{walls,slab,materials,openings,doors,stair_cuts,cells}` consumed once by the shared story renderer for shell walls/windows/door frames. |
 | `story_roof_slot` | optional | Annex roof/cap structural slot `{x1,y1,x2,y2,z1,z2,wall,floor,ceil}` attached to the annex story room. |
 
 Helpers in `TAK4_ROOMS` (in `scripts/vertical_4TAK.lua`):
@@ -344,7 +344,7 @@ structure ownership.
 | `cells` | Array of `STOREY_CELL` records owned by this room. |
 | `floor_h`, `ceil_h` | Story floor elevation (`upper`) and roof/ceiling (`roof`). |
 | `slab_owner`, `roof_owner` | Structure ownership as above. |
-| `story_chunks`, `story_edges` | Room-local renderer/prefab context containers populated from the story's cells/walls/openings/doors during construction (stage B1). |
+| `story_chunks`, `story_edges` | Room-local renderer/prefab context containers populated from the story's cells/walls/openings/doors during construction (stage B1/B2). |
 | `host` | Host base `ROOM` (`A.room`). |
 | `tower` | Owning `STOREY_TOWER` (present through `construct`). |
 | `is_story_room` | `true`; checked by `TAK4_ROOMS.is_story_room`. |
@@ -391,14 +391,18 @@ the same upper rooms.
   materials). The primary entry room's floor chunk carries `slot="plate_slab"`
   (with the slab slot and shell walls); the annex ceiling chunk carries
   `slot="roof_cap"` when a self-owned annex roof exists. `liquid` stays empty
-  in stage B1.
+  in stages B1/B2.
 - `TAK4_STOREYS.build` no longer emits walls/slabs/roof caps directly: it
-  computes structural wall runs (with openings/jambs/headers/stair cuts),
-  slab/roof slots and door links, then `Render_all_chunks` calls `Render_chunk`
-  for each story chunk; the story context emits the slab/roof via shared
-  `TAK4_GEOMETRY.slab` (material/skinning) and walls via shared
-  `TAK4_GEOMETRY.build_walls` with the story area view. Story geometry is
-  emitted once per plate in the render phase.
+  computes structural wall runs (with openings/jambs/headers/stair cuts;
+  full-height runs decorable, lintels plain), slab/roof slots, stair-cut
+  intervals, plate cells and door links, then
+  `Render_all_chunks` calls `Render_chunk` for each story chunk; the story
+  context emits the slab/roof via shared `TAK4_GEOMETRY.slab`
+  (material/skinning), walls via shared `TAK4_GEOMETRY.build_walls` with the
+  story area view (full-height runs use shared prefab bays/trim), and exposed
+  story windows / 192-wide door arch frames via shared `Fab_pick`/`Fabricate`.
+  Window wall cuts leave lintel wall pieces on taller stories. Story geometry
+  is emitted once per plate in the render phase.
 
 `STOREY_CELL` fields (created in `TAK4_STOREYS.build`'s local `register`):
 
@@ -676,7 +680,8 @@ room graphs.
 | `links(LEVEL)` | Live `LEVEL.storeys.links` list or `{}` when missing; read-only view. |
 | `is_story_room(R)` | `R.is_story_room == true` (upper story rooms set this; base story records use `story_index = 0`). |
 | `floor_of(R)` | `R.floor_h` (or nil). |
-| `exposure(LEVEL, R)` | Computes and stores `R.exposure` plus edge flags; see below. |
+| `exposure(LEVEL, R)` | Computes and stores `R.exposure` (`dirs` + `cell_dirs`) plus edge flags; see below. |
+| `classify_exposure(LEVEL, R, cell, dir, ctx_or_grid)` | Classify one story-cell border (`open`/`sky`/`yard`/nil) with explicit context/grid lookup; never global `SEEDS`/`SEED_W`/`SEED_H`. |
 | `refresh_room(LEVEL, R)` | For story rooms only: recompute exposure, `cell_count = #(R.cells or {})`, `svolume = cell_count`. |
 | `refresh_all(LEVEL)` | `refresh_room` for every `upper_story_rooms(LEVEL)` entry. |
 | `queue_links(LEVEL, reach, changed_ref)` | Fixed-point (max 16 passes) reachability propagation over `LEVEL.storeys.links` using `L.from`/`L.to`; if either endpoint is in `reach`, marks the other; sets `changed_ref.changed = true` when any change occurs. Links are treated as unlocked room-to-room edges (no lock filtering). Nil-safe when level/storeys/links/reach is missing. |
@@ -717,17 +722,21 @@ story-room boundary classification:
   Flags: `has_yard` is true for `"yard"`; `has_sky` is true for `"sky"`;
   `has_open` is true for either `"open"` or `"sky"` (preserving the existing
   flag meaning).
-- Writes `R.exposure = {dirs=..., has_open=..., has_yard=..., has_sky=...}`,
-  and mirrors to `R.has_open_edges`, `R.has_yard_edges`, `R.has_sky_edges`.
+- Writes `R.exposure = {dirs=..., cell_dirs=..., has_open=..., has_yard=...,
+  has_sky=...}`, where `cell_dirs[cell][dir]` preserves the per-cell border
+  kind (exact segment eligibility for story windows/overlooks), and mirrors to
+  `R.has_open_edges`, `R.has_yard_edges`, `R.has_sky_edges`.
 - Lifecycle: computed after spans/story cells exist with an explicit grid
   during `TAK4_STOREYS.build`, and refreshed for every story room by
   `TAK4_ROOMS.refresh_all` at the end of `TAK4_VERTICAL.index` (also accepts
   an explicit context/grid via `exposure(LEVEL,R,ctx)`/`refresh_room`).
-  `TAK4_ROOMS.window_eligible(LEVEL,R,dir)` and
-  `TAK4_STORY_CONTEXT.window_eligible(ctx,dir)` expose eligibility from the
-  stored metadata. Base rooms are not modified.
+  `TAK4_ROOMS.window_eligible(LEVEL,R,dir)`,
+  `TAK4_ROOMS.classify_exposure(LEVEL,R,cell,dir,ctx_or_grid)` and
+  `TAK4_STORY_CONTEXT.window_eligible(ctx,dir)` expose eligibility/metadata
+  using explicit context/grid lookups. Base rooms are not modified and never
+  receive exposure metadata.
 
-### Story renderer context (`TAK4_STORY_CONTEXT`, stage B1)
+### Story renderer context (`TAK4_STORY_CONTEXT`, stages B1/B2)
 
 Global module in `scripts/story_context_4TAK.lua` (imported after
 `vertical_4TAK`). It supplies the explicit renderer/prefab context for both
@@ -740,8 +749,12 @@ base and story rooms without reading global `SEEDS`:
 | `TAK4_STORY_CONTEXT.for_room(LEVEL, R, opts_or_grid)` / `TAK4_ROOMS.render_context(...)` | Room-facing factory: picks base adapter for base rooms and story context for story rooms. Explicit grid defaults to `LEVEL.tak4_seeds`; never global `SEEDS`. |
 | `ctx:seed_at(sx,sy)`, `ctx:seed_valid`, `ctx:seed_from_coord(x,y)`, `ctx:neighbor(S,dir,nodir)`, `ctx:raw_neighbor` | Explicit grid/cell lookup honoring `grid_w/grid_h`; story neighbour resolution works without global `SEED_W/H` or `SEEDS`. |
 | `ctx:cell_of_seed(S)`, `ctx:cell_at(S,z)`, `ctx:chunks(kind)`, `ctx:edges(kind)`, `ctx:exposure_flags()`, `ctx:window_eligible(dir)` | Story cell/container/exposure accessors. |
-| `TAK4_STORY_CONTEXT.populate(LEVEL, R, data)` | Populate `story_chunks`/`story_edges` from cells plus structural `walls`, `openings`, `doors`, `slab_slot`, `roof_slot`, `shell`, `primary`/materials. Idempotent reset; no-op for base rooms. |
-| `TAK4_STORY_CONTEXT.render_chunk(LEVEL, chunk, ctx)` | Called by `Render_chunk` for story chunks; emits shared slab/roof/walls once and leaves `render_openings`/`render_shell_hook` hooks for B2 prefab dressing/window/door frames. |
+| `TAK4_STORY_CONTEXT.populate(LEVEL, R, data)` | Populate `story_chunks`/`story_edges` from cells plus structural `walls`, `openings`, `doors`, `stair_cuts`, `slab_slot`, `roof_slot`, `shell`, `primary`/materials. Idempotent reset; no-op for base rooms. |
+| `TAK4_STORY_CONTEXT.edge_exposure_kind(ctx, cell, dir)` / `.edge_window_eligible(ctx, cell, dir)` | Per-cell exposed-edge lookup from `R.exposure.cell_dirs` (explicit classification fallback); sealed/missing is `(false, nil)`. |
+| `TAK4_STORY_CONTEXT.plan_shell(LEVEL, ctx, shell)` | Deterministic B2 shell plan cached on `shell._story_plan`: exposed boundary window candidates (respecting theme window group, wall boundary match, width/fit margins, openings, stair cuts, bridge mouths and door links), wall-run cuts/top lintels, and 192-wide door arch specs. Selection goes through shared `Fab_pick`; no global `SEEDS`/`SEED_W`/`SEED_H`. |
+| `TAK4_STORY_CONTEXT.render_openings(LEVEL, ctx, shell, plan)` | Emit planned story windows and non-blocking arch frames through shared `Fabricate` with story material skins (`wall`/`outer`/`floor`/`ceil`/`trim`); idempotent via plan `emitted` flag. |
+| `TAK4_STORY_CONTEXT.window_transform(win)` / `.frame_transform(fr)` | Build `Trans.box_transform` placements aligned to the story wall centerline (window depth 32 around the wall, 256-wide arch keeping the 192 passage clear). |
+| `TAK4_STORY_CONTEXT.render_chunk(LEVEL, chunk, ctx)` | Called by `Render_chunk` for story chunks; emits shared slab/roof, calls shared `build_walls` with the story area view and window-cut wall runs, then emits story windows/arches. Uses an isolated deterministic RNG stream so story prefab picks do not perturb base-room RNG. |
 | `TAK4_STORY_CONTEXT.render_rooms(LEVEL)` | Upper/negative story rooms carrying story chunks for the render pass. |
 | `TAK4_STORY_CONTEXT.refresh_exposure(LEVEL, R, ctx_or_grid)` | Refresh story exposure/cell counts with explicit context/grid semantics. |
 | `TAK4_STORY_CONTEXT.window_eligible(ctx_or_R, dir)` / `TAK4_ROOMS.window_eligible(LEVEL, R, dir, ctx_or_grid)` | Window eligibility from exposure: `open`/`sky`/`yard` are eligible (`(true, kind)`), sealed/nil is `(false, nil)`; `dir=nil` asks whether any edge is exposed. |
@@ -749,9 +762,20 @@ base and story rooms without reading global `SEEDS`:
 Shared render helpers (`Render_edge`, `Render_chunk`, `Render_junction`,
 `Render_floor`, `Render_ceiling`, `Render_void_area`, `Render_all_chunks`,
 `Render_all_areas`) accept either the explicit 2D grid (base compatibility
-path) or a context; base behavior is unchanged. B1 keeps story shells
-plain/structural (no story prefab bays/window selection/door frames yet);
-B2 adds richer prefab/window/skinning parity through the same context hooks.
+path) or a context; base behavior is unchanged. Stage B2 story parity is
+bounded to architectural shell dressing: full-height story wall runs now use
+the shared `build_walls` prefab/bay/material/skinning path (lintels above
+openings stay plain); exposed story boundary cells get existing window prefabs
+via `Fab_pick`/`Fabricate` (wall segments cut for the window, with a top
+lintel wall on taller stories); 192-wide story door links get non-blocking
+arch frames without adding door entities or mutating link spans. Sealed edges,
+interior dividers, stair cuts and bridge mouths stay opaque/solid and are never
+window candidates. Base rooms keep their existing window/prefab logic and
+RNG stream.
+
+Stage B2 does not add gameplay prefabs/budgets, room roles/objectives, floor
+or ceiling content prefabs, door-leaf entities or below-ground stories. Those
+remain stage D (plus deferred stage C) work.
 
 Deferred: full story/gallery gameplay parity (unified budget units, room
 roles/env/theme on story records, prefab/window placement on story edges,
@@ -803,7 +827,7 @@ changing existing field meanings.
 | --- | --- | --- |
 | Room record | `ROOM_CLASS` in `LEVEL.rooms`, also same ref in `LEVEL.story_rooms` (`story_index = 0`) | `STOREY_ROOM` shared `ROOM_CLASS` shape in `LEVEL.story_rooms`/tower (`story_index > 0`); deprecated `LEVEL.storeys.rooms` alias same ref |
 | Story fields | `story_index=0`, derived `floor_h`/`ceil_h`, `ground_datum`, self `slab_owner`/`roof_owner`, empty `story_chunks`/`story_edges` | Signed `story_index`, `floor_h`/`ceil_h`, tower `ground_datum`, `slab_owner`/`roof_owner`, `cells` with per-cell ownership, populated `story_chunks`/`story_edges`, refreshed `exposure` |
-| Render context | Base adapter via `TAK4_ROOMS.render_context` (explicit grid; base arrays untouched) | Story context via `TAK4_ROOMS.render_context`; story chunks route through `Render_chunk` -> shared geometry/materials; shell slots emitted in render phase |
+| Render context | Base adapter via `TAK4_ROOMS.render_context` (explicit grid; base arrays untouched) | Story context via `TAK4_ROOMS.render_context`; story chunks route through `Render_chunk` -> shared slab/build_walls + exposed-edge `Fab_pick`/`Fabricate` windows and 192-wide door arch frames; shell slots emitted in render phase |
 | Area ownership | Owns `AREA`s in `R.areas` / `LEVEL.areas` | Shares host `AREA` via `cell.area`; no own AREA yet |
 | Seed pointer | `S:base_area()` / `S:set_base_area(A)` (legacy `S.area` alias) | `S.z_spans` + `S:storey_at(z)` / `TAK4_VERTICAL.space_at(...)` |
 | Elevation queries | Ground only | Explicit `z`; use `space.room` / `cell.room` for identity |

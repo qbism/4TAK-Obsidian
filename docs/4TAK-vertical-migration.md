@@ -96,9 +96,31 @@ placement stage.
   semantics; `TAK4_ROOMS.window_eligible` / `TAK4_STORY_CONTEXT.window_eligible`
   expose window eligibility for any story edge. Base rooms keep their
   existing behavior and empty story containers.
-- Remaining for stage B2: richer story prefab dressing, door/opening frames,
-  window prefab selection/skinning parity and broader story edge prefab
-  consumption through the same context hooks.
+### 5. Story prefab/window/door-frame parity (stage B2, landed)
+
+- Story shell wall runs now flow through the shared `TAK4_GEOMETRY.build_walls`
+  prefab/material/bay/trim path with the story area view and story materials
+  (lintels above openings stay plain); structural slabs/roofs continue via
+  shared `TAK4_GEOMETRY.slab`/`TAK4_Kit_Slab`.
+- `TAK4_ROOMS.exposure` now records per-cell border metadata
+  (`exposure.cell_dirs`) and exposes `classify_exposure` for explicit
+  context/grid lookups. `TAK4_STORY_CONTEXT.edge_window_eligible` uses this
+  metadata so windows/overlooks are offered only on exposed story boundary
+  cells (`open`/`sky`/`yard`); sealed edges, interior dividers, stair cuts and
+  bridge mouths remain opaque.
+- `TAK4_STORY_CONTEXT.plan_shell` + `render_openings` select existing window
+  prefabs through shared `Fab_pick` (theme window group, edge width/fit,
+  opening/stairs/door exclusions), cut matching full-height wall segments
+  (keeping a top lintel on taller stories), and emit them through shared
+  `Fabricate` with story material skins. 192-wide story door links get
+  non-blocking arch frames; no door entities are added and door link
+  spans/records are untouched. Story prefab picks run in an isolated
+  deterministic RNG stream so base-room output/RNG is unaffected.
+- Story prefab parity is intentionally architectural-only. Not yet covered:
+  gameplay prefabs/budgets, room roles/objectives, floor/ceiling content
+  prefabs, door-leaf/func_door entities, diagonal story-cell windows, and
+  below-ground stories (stage C deferred). Base rooms keep their existing
+  window/prefab path unchanged.
 
 ## Target model
 
@@ -111,9 +133,10 @@ Today the generator has two notions of a room:
 - **Tower/gallery rooms** are created after layout as ordinary
   `ROOM_CLASS`-compatible story records in canonical `LEVEL.story_rooms`
   (mirrored in deprecated `LEVEL.storeys.rooms`), reuse the base seed grid
-  through z-spans, are built by dedicated geometry, and still have only
-  limited gameplay/navigation treatment. They are not in `LEVEL.rooms` yet
-  for budgets, prefab dressing, windows or quest iteration.
+  through z-spans, are built by vertical geometry infrastructure and now share
+  the story renderer/prefab path for slabs, walls, exposed-edge windows and
+  door arch frames. They are not in `LEVEL.rooms` yet for gameplay budgets,
+  gameplay prefab dressing or quest iteration.
 
 Target model:
 
@@ -149,7 +172,7 @@ Target model:
   budgets, entity counts) are still deferred to stage D; base room ownership
   and the ground-level graph remain unchanged when growing upper wings.
 
-### B. Story-local renderer and prefab context
+### B. Story-local renderer and prefab context (B1/B2 landed)
 
 - Parameterize room render/prefab appearance by story context instead of
   reading global 2D `SEEDS` directly.
@@ -158,6 +181,9 @@ Target model:
 - Keep only vertical infrastructure (slots, openings, stair cuts, slabs,
   shafts) in the tower builder.
 - Use per-story exposure metadata for window/overlook selection.
+- Remaining B2 gaps: architectural-only prefabs (no gameplay/room prefabs or
+  floor/ceiling content prefabs), no floor/ceiling trim sinks, no diagonal
+  story windows; below-ground generation remains stage C.
 
 ### C. Below-ground stories
 
@@ -176,15 +202,17 @@ Target model:
 - Make bridge, gallery and stair links use the same room/link vocabulary in
   quest iteration and reachability validation as base-room connections.
 
-## Current next step: stage B2 story prefab parity and stage D parity
+## Current next step: stage D gameplay/quest parity
 
-Stage A supplies the story-room data model (collection, signed story index,
-ground datum, ownership and story-local containers); stage B1 supplies the
-story-local renderer/prefab context, shared structural shell rendering and
-exposure metadata. Below-ground stories (stage C) are deferred. The next work
-is stage B2 (richer story prefab/window/door-frame/skinning parity on the B1
-context) and stage D, making storey/gallery rooms first-class for gameplay
-budgets and quest/room iteration:
+Stages A, B1 and B2 are landed: the story-room data model, explicit
+story-local renderer/prefab context, shared structural shell rendering,
+per-cell exposure metadata, exposed-edge window prefabs and 192-wide door arch
+frames. Below-ground stories (stage C) are deferred. Stage B2 gaps intentionally
+left for stage D/later are architectural-only story prefabs (no gameplay
+prefabs/budgets, room roles, floor/ceiling content prefabs or door-leaf
+entities), no diagonal story-cell window candidates, and no below-ground
+exposure/window generation yet. The next work is stage D, making
+storey/gallery rooms first-class for gameplay budgets and quest/room iteration:
 
 - unified room iteration for gameplay budgets, interest/quality reports, quest
   metrics and key/goal reachability;
@@ -195,8 +223,8 @@ budgets and quest/room iteration:
 - distinct gallery/entry/wing rooms without double-counting the host;
 - story/gallery links validated with the same room/connection vocabulary as
   base rooms;
-- per-edge exposure metadata for open air/yard/sky so windows can be offered
-  on any story without a "first story" check.
+- per-edge exposure metadata is now available (`exposure.cell_dirs`) for
+  window/overlook decisions on any story without a "first story" check.
 
 Until this exists, gameplay and quest loops see `LEVEL.rooms` but not the
 story rooms, so removing `S.area` would not yet give true story parity.

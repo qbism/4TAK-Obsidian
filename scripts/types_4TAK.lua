@@ -80,9 +80,9 @@
 -- LEVEL.story_rooms collection. Base rooms are the same objects as
 -- LEVEL.rooms; upper rooms are not in LEVEL.rooms.
 ---@class STORY_CHUNKS
----@field floor STORY_CHUNK[] Story-local floor chunks (populated in stage B1; base rooms stay empty).
----@field ceil STORY_CHUNK[] Story-local ceiling chunks (populated in stage B1; base rooms stay empty).
----@field liquid STORY_CHUNK[] Story-local liquid chunks (empty in stage B1).
+---@field floor STORY_CHUNK[] Story-local floor chunks (populated in stages B1/B2; base rooms stay empty).
+---@field ceil STORY_CHUNK[] Story-local ceiling chunks (populated in stages B1/B2; base rooms stay empty).
+---@field liquid STORY_CHUNK[] Story-local liquid chunks (empty in stages B1/B2).
 
 ---@class STORY_CHUNK
 ---@field id integer Local deterministic chunk id ((room id)*10+seq).
@@ -126,11 +126,14 @@
 ---@field ceil string
 
 ---@class STORY_SHELL
----@field walls STORY_WALL_RUN[] Structural wall runs (jambs/headers/stair cuts/divider).
+---@field walls STORY_WALL_RUN[] Structural wall runs (jambs/headers/stair cuts/divider). Full-height runs use shared prefab dressing; lintels stay plain.
 ---@field slab? STORY_SLOT
 ---@field materials table Materials {wall,floor,ceil}.
 ---@field openings? table[] Doorway/bridge mouth openings.
 ---@field doors? STOREY_LINK[] Door links.
+---@field stair_cuts? table[] Stair-cut intervals on the stair-facing wall ({dir,line,u1,u2}) excluded from story windows.
+---@field cells? STOREY_CELL[] All plate cells covered by this shell (entry/wing/annex).
+---@field _story_plan? table Cached B2 shell plan (windows/frames/cut_walls).
 
 ---@class STORY_WALL_RUN
 ---@field dir integer
@@ -283,10 +286,10 @@
 ---@field ceil_h number
 ---@field slab_owner ROOM|STOREY_ROOM|STOREY_LINK Owner of this story's floor slab (self for storey rooms).
 ---@field roof_owner ROOM|STOREY_ROOM|STOREY_LINK Owner of the ceiling/roof over this story (next slab, annex roof or host).
----@field story_chunks STORY_CHUNKS Story-local chunk context containers (populated in stage B1).
----@field story_edges STORY_EDGES Story-local edge context containers keyed by direction/line (populated in stage B1).
+---@field story_chunks STORY_CHUNKS Story-local chunk context containers (populated in stages B1/B2).
+---@field story_edges STORY_EDGES Story-local edge context containers keyed by direction/line (populated in stages B1/B2).
 ---@field story_materials? table {wall,floor,ceil} materials captured from the host/theme.
----@field story_shell? STORY_SHELL Structural shell record (entry story room only).
+---@field story_shell? STORY_SHELL Structural shell record (entry story room only) consumed by shared story render/window/door-frame pipeline (B2).
 ---@field story_roof_slot? STORY_SLOT Annex roof/cap structural slot (annex room only).
 ---@field host_area? AREA Host base area.
 ---@field host? ROOM
@@ -429,7 +432,8 @@
 ---@field by_area table<AREA,TAK4_SPACE[]>
 
 ---@class TAK4_EXPOSURE
----@field dirs table<integer,string> "open"|"sky"|"yard"
+---@field dirs table<integer,string> Room-level direction tag: "open"|"sky"|"yard".
+---@field cell_dirs table<STOREY_CELL,table<integer,string>> Per-story-cell border tags for exact window/overlook eligibility.
 ---@field has_open boolean
 ---@field has_yard boolean
 ---@field has_sky boolean

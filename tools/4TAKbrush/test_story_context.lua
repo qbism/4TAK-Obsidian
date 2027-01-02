@@ -361,6 +361,15 @@ do
     assert(plate.slab_slot.x1 == 0 and plate.slab_slot.x2 == 512
       and plate.slab_slot.z1 == 144 and plate.slab_slot.z2 == 192)
     assert(#plate.story_shell.walls > 0)
+    assert(#plate.story_shell.cells == 8, "shell must expose every plate cell")
+    assert(plate.story_shell.stair_cuts and #plate.story_shell.stair_cuts == 1
+      and plate.story_shell.stair_cuts[1].dir == plan.dir,
+      "shell must publish stair cut intervals")
+    local has_decorable_wall = false
+    for _, w in ipairs(plate.story_shell.walls) do
+      if not w.plain then has_decorable_wall = true end
+    end
+    assert(has_decorable_wall, "full-height story walls keep shared prefab dressing")
     assert(#entry.story_chunks.floor == 1 and #entry.story_chunks.ceil == 1)
     assert(#wing.story_chunks.floor == 1 and #wing.story_chunks.ceil == 1)
     assert(next(entry.story_edges.floor) ~= nil)
@@ -403,6 +412,240 @@ do
 
     TAK4_GEOMETRY = saved_geometry
     Trans = saved_trans
+  end
+
+  -- 5. Stage B2: story prefab/material/skinning parity through the shared
+  -- pipeline. Exposed story boundary edges get windows, sealed/lintel/stair
+  -- edges do not, door links get non-blocking arch frames, and the shared
+  -- slab/build_walls/Fab_pick/Fabricate path is used without global SEEDS.
+  do
+    local saved_geometry = TAK4_GEOMETRY
+    local saved_trans = Trans
+    local saved_prefabs = rawget(_G, "PREFABS")
+    local saved_fab_pick = rawget(_G, "Fab_pick")
+    local saved_fabricate = rawget(_G, "Fabricate")
+    local saved_w, saved_h = SEED_W, SEED_H
+
+    local grid = make_grid(5, 5)
+    local host_area = make_area("floor", { floor_h = 0, ceil_h = 640 })
+    local host = {
+      id = 1, name = "ROOM_1", areas = { host_area },
+      theme = { walls = { "wallx" }, window_groups = { square = 100 } },
+      main_tex = "wallx",
+    }
+    host_area.room = host
+    host_area.zone = { window_group = "square" }
+    local sealed = make_area("floor", { floor_h = 0, ceil_h = 256 })
+    local void = make_area("void", { ceil_h = 0 })
+    local yard = make_area("floor", { is_outdoor = true, ceil_h = 256 })
+    for _, sx in ipairs({ 2, 3 }) do
+      for _, sy in ipairs({ 2, 3 }) do
+        grid[sx][sy]:set_base_area(host_area)
+      end
+      grid[sx][1]:set_base_area(sealed)
+      grid[sx][4]:set_base_area(sealed)
+    end
+    grid[1][2]:set_base_area(void)
+    grid[1][3]:set_base_area(void)
+    grid[4][2]:set_base_area(yard)
+    grid[4][3]:set_base_area(yard)
+
+    local R = {
+      id = 7, name = "STOREY_ROOM_7", is_story_room = true,
+      story_index = 1, ground_datum = 0, floor_h = 192, ceil_h = 336,
+      cells = {}, story_chunks = { floor = {}, ceil = {}, liquid = {} },
+      story_edges = { floor = {}, ceil = {} },
+    }
+    local other = {
+      id = 8, name = "STOREY_ROOM_8", is_story_room = true,
+      story_index = 1, ground_datum = 0, floor_h = 192, ceil_h = 336,
+      cells = {}, story_chunks = { floor = {}, ceil = {}, liquid = {} },
+      story_edges = { floor = {}, ceil = {} },
+    }
+    local cells = {}
+    for _, sx in ipairs({ 2, 3 }) do
+      for _, sy in ipairs({ 2, 3 }) do
+        local cell = add_story_cell(R, grid[sx][sy], host_area, 192, 336)
+        cells[#cells + 1] = cell
+      end
+    end
+    local function cell_at(sx, sy)
+      for _, c in ipairs(cells) do
+        if c.sx == sx and c.sy == sy then return c end
+      end
+    end
+    local mats = { wall = "wallx", floor = "floorx", ceil = "ceilx" }
+    local x, y, X, Y = 128, 128, 384, 384
+    local floors = {
+      x1 = x, y1 = y, x2 = X, y2 = Y, z1 = 144, z2 = 192,
+      wall = "wallx", floor = "floorx", ceil = "ceilx",
+    }
+    local walls = {
+      { dir = 2, outside = y + 8, u1 = x + 8, u2 = X - 8, z1 = 192, z2 = 336,
+        plain = false, material = "wallx", room = R, key = "top" },
+      { dir = 8, outside = Y - 8, u1 = x + 8, u2 = X - 8, z1 = 192, z2 = 336,
+        plain = false, material = "wallx", room = R, key = "bottom" },
+      { dir = 4, outside = x + 8, u1 = y + 8, u2 = Y - 8, z1 = 192, z2 = 336,
+        plain = false, material = "wallx", room = R, key = "west" },
+      { dir = 6, outside = X - 8, u1 = y + 8, u2 = Y - 8, z1 = 192, z2 = 336,
+        plain = false, material = "wallx", room = R, key = "east" },
+    }
+    local openings = {
+      -- Blocks only the north-west (sy2) window candidate on the west wall.
+      { dir = 4, line = x + 8, u1 = 220, u2 = 260 },
+    }
+    local stair_cuts = {
+      -- Blocks only the south-east (sy3) window candidate on the east wall.
+      { dir = 6, line = X - 8, u1 = 256, u2 = 384 },
+    }
+    local door = {
+      kind = "door", dir = 2, line = y + 8, center = 256, width = 192,
+      from = R, to = other, floor_h = 192,
+    }
+    local shell = {
+      walls = walls, slab = floors, materials = mats, openings = openings,
+      doors = { door }, stair_cuts = stair_cuts, cells = cells,
+    }
+    TAK4_STORY_CONTEXT.populate({
+      rooms = { host, R, other }, areas = { host_area }, ids = {},
+      tak4_seeds = grid, tak4_seed_w = 5, tak4_seed_h = 5,
+    }, R, {
+      grid = grid, grid_w = 5, grid_h = 5, materials = mats,
+      host_area = host_area, walls = walls, openings = openings,
+      doors = { door }, slab_slot = floors, shell = shell, primary = true,
+    })
+    local level = {
+      rooms = { host }, areas = { host_area }, ids = {},
+      tak4_seeds = grid, tak4_seed_w = 5, tak4_seed_h = 5,
+    }
+    local ctx = TAK4_STORY_CONTEXT.for_room(level, R, {
+      grid = grid, grid_w = 5, grid_h = 5, materials = mats,
+      host_area = host_area,
+    })
+    TAK4_STORY_CONTEXT.refresh_exposure(level, R, ctx)
+    assert(R.exposure.cell_dirs, "per-cell exposure metadata missing")
+    local west_cell = cell_at(2, 2)
+    local east_cell = cell_at(3, 2)
+    assert(R.exposure.cell_dirs[west_cell][4] == "open")
+    assert(R.exposure.cell_dirs[east_cell][6] == "yard")
+    assert(R.exposure.cell_dirs[west_cell][2] == nil)
+    assert(TAK4_STORY_CONTEXT.edge_window_eligible(ctx, west_cell, 4) == true)
+    assert(TAK4_STORY_CONTEXT.edge_window_eligible(ctx, east_cell, 6) == true)
+    assert(TAK4_STORY_CONTEXT.edge_window_eligible(ctx, west_cell, 2) == false)
+    assert(TAK4_STORY_CONTEXT.edge_window_eligible(ctx, west_cell, 8) == false)
+    -- Base rooms never receive exposure metadata / story window eligibility.
+    TAK4_ROOMS.sync_story_collection(level)
+    assert(host.exposure == nil and not TAK4_ROOMS.window_eligible(level, host, 4))
+
+    local win_def = {
+      name = "Test_Window", file = "window/test.map", kind = "window",
+      where = "edge", deep = 16, over = 16, prob = 100, use_prob = 100,
+      bound_z2 = 144,
+    }
+    local arch_def = {
+      name = "Test_Arch", file = "door/test.map", kind = "arch",
+      where = "edge", deep = 16, over = 16, prob = 100, use_prob = 100,
+      bound_z2 = 144,
+    }
+    PREFABS = { Test_Window = win_def, Test_Arch = arch_def }
+    local picks, fabricated, slabs, wall_calls = {}, {}, {}, {}
+    Fab_pick = function(L, reqs, allow_none)
+      picks[#picks + 1] = { reqs = reqs, allow_none = allow_none }
+      if reqs.kind == "window" then return win_def end
+      if reqs.kind == "arch" then return arch_def end
+      return nil
+    end
+    Fabricate = function(L, room, def, T, skins)
+      fabricated[#fabricated + 1] = {
+        room = room, def = def, T = T, skin = skins and skins[1],
+      }
+    end
+    TAK4_GEOMETRY = {
+      slab = function(L, T, w, f, c)
+        slabs[#slabs + 1] = { T = T, w = w, f = f, c = c }
+      end,
+      build_walls = function(L, area, list)
+        wall_calls[#wall_calls + 1] = { area = area, walls = list }
+      end,
+    }
+    Trans = {
+      box_transform = function(x1, y1, x2, y2, z, dir)
+        return { x1 = x1, y1 = y1, x2 = x2, y2 = y2, z = z, dir = dir }
+      end,
+    }
+    _G.SEEDS, _G.SEED_W, _G.SEED_H = nil, nil, nil
+    local original_walls = #shell.walls
+    TAK4_STORY_CONTEXT.render_chunk(level, R.story_chunks.floor[1], ctx)
+
+    assert(#slabs == 1 and slabs[1].w == "wallx"
+      and slabs[1].f == "floorx" and slabs[1].c == "ceilx",
+      "story slab must use shared material pipeline")
+    assert(#wall_calls == 1 and wall_calls[1].area.room == R)
+    local cut_walls = wall_calls[1].walls
+    assert(#cut_walls == 6 and #shell.walls == original_walls,
+      "window openings should split only exposed wall runs")
+
+    -- Only the two exposed, non-excluded cells produce window requests.
+    local win_picks, arch_picks = {}, {}
+    for _, p in ipairs(picks) do
+      if p.reqs.kind == "window" then win_picks[#win_picks + 1] = p
+      elseif p.reqs.kind == "arch" then arch_picks[#arch_picks + 1] = p end
+    end
+    assert(#win_picks == 2 and #arch_picks == 1,
+      "expected two exposed story windows and one door frame")
+    for _, p in ipairs(win_picks) do
+      assert(p.reqs.where == "edge" and p.reqs.seed_w == 1)
+      assert(p.reqs.group == "square", "theme window group must be respected")
+      assert(p.reqs.height == 144)
+    end
+    assert(arch_picks[1].reqs.where == "edge"
+      and arch_picks[1].reqs.seed_w == 2)
+
+    local win_fabs, arch_fabs = {}, {}
+    for _, f in ipairs(fabricated) do
+      if f.def == win_def then win_fabs[#win_fabs + 1] = f
+      elseif f.def == arch_def then arch_fabs[#arch_fabs + 1] = f end
+      assert(f.room == R)
+      assert(f.skin and f.skin.wall == "wallx"
+        and f.skin.floor == "floorx" and f.skin.ceil == "ceilx"
+        and f.skin.trim == "tak4_base_trim",
+        "story prefab skin must carry story materials")
+    end
+    assert(#win_fabs == 2 and #arch_fabs == 1)
+    local west_fab, east_fab
+    for _, f in ipairs(win_fabs) do
+      if f.T.x1 < f.T.x2 and f.T.z == 192 then
+        if f.T.y1 == 264 and f.T.y2 == 368 then west_fab = f end
+        if f.T.y1 == 144 and f.T.y2 == 248 then east_fab = f end
+      end
+    end
+    assert(west_fab and west_fab.T.x1 == 120 and west_fab.T.x2 == 152,
+      "west window fitted to wall centerline")
+    assert(east_fab and east_fab.T.x1 == 360 and east_fab.T.x2 == 392,
+      "east window fitted to wall centerline")
+    local arch = arch_fabs[1]
+    assert(arch.T.x1 == 128 and arch.T.x2 == 384
+      and arch.T.y1 == 120 and arch.T.y2 == 152 and arch.T.z == 192,
+      "arch frame spans 256 around the 192-wide door link")
+    -- Door link record is never mutated or converted into a blocking door.
+    assert(door.width == 192 and door.center == 256 and door.dir == 2
+      and door.line == y + 8 and door.from == R and door.to == other)
+
+    -- No cut wall piece covers either window interval at full height.
+    for _, w in ipairs(cut_walls) do
+      if w.dir == 4 then
+        assert(not (w.u1 < 368 and w.u2 > 264), "west window wall gap")
+      elseif w.dir == 6 then
+        assert(not (w.u1 < 248 and w.u2 > 144), "east window wall gap")
+      end
+    end
+
+    _G.SEED_W, _G.SEED_H = saved_w, saved_h
+    TAK4_GEOMETRY = saved_geometry
+    Trans = saved_trans
+    PREFABS = saved_prefabs
+    Fab_pick = saved_fab_pick
+    Fabricate = saved_fabricate
   end
 
   _G.SEEDS = saved_seeds

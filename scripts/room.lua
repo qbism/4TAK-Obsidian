@@ -465,6 +465,25 @@ function ROOM_CLASS.add_entry_spot(R, spot)
 end
 
 function ROOM_CLASS.furthest_dist_from_entry(R)
+  -- Story rooms carry their own cells; never read the global base grid.
+  if R.is_story_room and type(R.cells) == "table" then
+    if not R.entry_coord then return 512 end
+    local ex, ey = R.entry_coord.x, R.entry_coord.y
+    local result = 512
+    for _, cell in ipairs(R.cells) do
+      local S = cell.seed
+      if S and S.x1 then
+        for _, corner in ipairs({
+          { S.x1, S.y1 }, { S.x2, S.y1 },
+          { S.x1, S.y2 }, { S.x2, S.y2 },
+        }) do
+          local dist = geom.dist(ex, ey, corner[1], corner[2])
+          if dist > result then result = dist end
+        end
+      end
+    end
+    return result
+  end
   if not R.entry_coord then
     -- rough guess
     local S1 = SEEDS[R.sx1][R.sy1]

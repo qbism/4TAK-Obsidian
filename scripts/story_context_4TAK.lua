@@ -776,7 +776,7 @@ local function story_wall_prefix(LEVEL)
   return "tak4_base_"
 end
 
-local function story_prefab_skin(rctx, material, prefix)
+function C.prefab_skin(rctx, material, prefix)
   local m = (rctx and rctx.materials) or {}
   local wall = material or m.wall
   local floor = m.floor or wall
@@ -791,6 +791,10 @@ local function story_prefab_skin(rctx, material, prefix)
     trim = prefix and (prefix .. "trim") or nil,
     panel = prefix and (prefix .. "trim") or nil,
   }
+end
+
+local function story_prefab_skin(rctx, material, prefix)
+  return C.prefab_skin(rctx, material, prefix)
 end
 
 -- Deterministic story-shell prefab plan: exposed boundary windows and

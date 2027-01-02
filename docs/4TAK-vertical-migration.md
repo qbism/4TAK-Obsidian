@@ -116,9 +116,10 @@ placement stage.
   non-blocking arch frames; no door entities are added and door link
   spans/records are untouched. Story prefab picks run in an isolated
   deterministic RNG stream so base-room output/RNG is unaffected.
-- Story prefab parity is intentionally architectural-only. Not yet covered:
-  gameplay prefabs/budgets, room roles/objectives, floor/ceiling content
-  prefabs, door-leaf/func_door entities, diagonal story-cell windows, and
+- B2 story prefab parity was architectural-only at B2; stage D2 later added
+  small gameplay prop dressing and normal budgets (see D2 below). Still not
+  covered: story floor/ceiling content prefabs or trim sinks, larger prop
+  kits, door-leaf/func_door entities, diagonal story-cell windows, and
   below-ground stories (stage C deferred). Base rooms keep their existing
   window/prefab path unchanged.
 
@@ -222,24 +223,71 @@ Target model:
   rooms get arc roles/pressure and distinct report counts. Bridges, gallery
   doors and stairs are ordinary link kinds in diagnostics/reports, not special
   graph paths.
-- Remaining D2 work: execute the prepared budgets on story rooms with
-  story-local prefab/placement spots (actual items, monsters, encounters,
-  secrets, prefab dressing, door-leaf entities; remove/replace the legacy
-  per-mezzanine storey reward shortcut when parity is complete). Grid
-  alignment/geometry, nav progression and withheld-key behavior stay
-  unchanged. Below-ground stories (stage C) remain deferred.
+- Remaining D2 work at D1: execute the prepared budgets on story rooms with
+  story-local spots and remove/replace the legacy per-mezzanine storey reward
+  shortcut. Grid alignment/geometry, nav progression and withheld-key
+  behavior stayed unchanged. Below-ground stories (stage C) remain deferred.
 
-## Current next step: stage D2 story-local placement/dressing/encounters
+#### D2 landed: story-local spots, normal budgets, dressing and encounters
 
-Stages A, B1, B2 and D1 are landed. D1 established unified playable room/
-link iteration, ordinary story metadata/roles/secrets, normal arc/pressure
-budgets (`tak4_budget`) and normal link semantics without changing base room
-graphs or generated geometry. Stage D2 will execute those budgets using
-story-local placement spots (items, monsters/encounters, secrets, prefab
-dressing/door leaves), removing the legacy per-mezzanine storey reward
-shortcut once parity is complete. Stage C (below-ground stories) remains
-deferred, as do diagonal story-cell window candidates and any prefab/floor/
-ceiling content prefabs that need story-local spot generation.
+- `scripts/story_gameplay_4TAK.lua` (`TAK4_STORY_GAMEPLAY`, imported after
+  `story_context_4TAK`) runs from `Render_determine_spots` after base rooms
+  in an isolated deterministic stream: it places small non-blocking story
+  prop dressing (`Fab_pick`/`Fabricate` point decor `size<=32` with shared
+  story material skin, one per cell, guard/trace checked) and generates
+  story-local placement spots from each room's cells/floor/ceiling geometry.
+  The engine uses the shared `gui.spots_*` grid over story cell polygons at
+  the story `floor_h`, reserving door/arch thresholds, stair cuts/landings
+  (including `departure` return-flight mouths), bridge mouths, solids,
+  dressing footprints, motion and non-room reserved spans; a geometric
+  fallback (and minimum-spot synthesis) handles standalone tests/missing
+  engine grids. Spots carry `_story_spot`/`story_room` metadata and populate
+  `item_spots`, `mon_spots`, `big_spots` (through normal
+  `Monster_collect_big_spots`), `entry_spots`/`entry_coord` and
+  `important_spots`. No base 2D spots or global `SEEDS` are used by the
+  story placement context.
+- Normal pickup planning includes story rooms in `Item_distribute_stats`,
+  spot splitting and per-class `Item_pickups_for_class` (isolated
+  `tak4-story-pickups:*` pass after base rooms). Each story room gets a
+  normal important reward plus health/ammo/normal pickups up to
+  `tak4_budget.items`, capped once; explicit `is_secret` rooms add
+  `tak4_budget.secrets` extra secret-slot pickups and use the normal secret
+  bonus path. Placement uses normal `Trans.entity`/`LEVEL.item_stats`.
+- Normal encounters include story rooms in `Monster_make_battles` through
+  `TAK4_STORY_GAMEPLAY.run_encounters` (isolated `tak4-story-encounters:*`
+  pass after base rooms) with normal `Player_give_room_stuff`/
+  `Monster_collect_big_spots`/`Monster_visibility`/`Monster_fill_room`/
+  `Item_simulate_battle`. `Monster_fill_room` uses `tak4_budget.monsters` as
+  the story room target, reusing zone/theme/arc/pressure/weapon/size gates
+  and spot placement, and fills any remaining budget slots from the allowed
+  palette. `R.entities`/`tak4_budget_used`/`LEVEL.mon_stats`/
+  `LEVEL.item_stats`/`LEVEL.mon_count` update once per emitted entity;
+  story entry/central-distance/angle/furthest-distance paths use story cells
+  and entry coords rather than global `SEEDS`.
+- The legacy `Mezzanine_place_gameplay_all` shortcut skips storey plates
+  (`kind=="storey"`/`entry`) so story rooms are not double-placed; legacy
+  non-storey mezzanines keep existing one-reward/small-encounter behavior.
+  Storey plate `occupants` are populated from story placement for key
+  relocation.
+- Logs/reports add `4TAK story spots:`, `4TAK story gameplay:` and
+  `Balance: story ... placed_*` / `LEVEL.tak4_supply.story_placed_*`.
+  Base rooms run first with their original RNG stream; story passes are
+  isolated so base placement/output stays stable.
+- Remaining D2 gaps: story floor/ceiling content prefabs/trim sinks,
+  lights/larger prop kits, story door-leaf/`func_door` entities, automatic
+  hidden-secret access (secret rooms require explicit `set_secret`; non-secret
+  gallery/annex leave `tak4_budget.secrets` unspent), diagonal story-cell
+  window candidates, and below-ground stories (stage C deferred).
+
+## Current next step: stage C / remaining vertical gaps
+
+Stages A, B1, B2, D1 and D2 are landed. Story rooms execute normal budgets,
+items, monsters/encounters, explicit secrets and small prefab dressing on
+story-local spots; normal links, reports and nav cover stair/gallery/bridge
+connections without legacy storey double-placement. Remaining vertical work
+is stage C below-ground stories (explicitly deferred), diagonal story-cell
+window candidates, and optional story floor/ceiling content prefab/trim,
+lighting, larger prop kits and door-leaf entities.
 
 ## Removing the S.area compatibility path
 

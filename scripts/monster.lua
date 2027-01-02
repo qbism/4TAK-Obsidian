@@ -776,10 +776,10 @@ function Monster_visibility(R)
     local bx = B.x1 * x_pos + B.x2 * (1 - x_pos)
     local by = B.y1 * y_pos + B.y2 * (1 - y_pos)
 
-    local az = A.z1 + 50
-    local bz = B.z1 + 50
+    local az = (A.z1 or 0) + 50
+    local bz = (B.z1 or 0) + 50
 
-    if gui.trace_ray(mx, my, mz, ax - pdx, ay - pdy, az, "v") then
+    if gui.trace_ray(ax, ay, az, bx, by, bz, "v") then
       -- something in the way
       return false
     end
@@ -875,6 +875,12 @@ function Monster_fill_room(LEVEL, R, SEEDS)
 
   local fodder_tally
   local   cage_tally
+
+  local story_budget = (GAME.format == "4TAK" and TAK4_STORY_GAMEPLAY and
+    TAK4_STORY_GAMEPLAY.is_budget_room and TAK4_STORY_GAMEPLAY.is_budget_room(R))
+    and R.tak4_budget or nil
+  local story_target = story_budget and
+    math.max(0, math.floor(story_budget.monsters or 0)) or nil
 
 
   local function is_big(mon)
@@ -1222,11 +1228,24 @@ function Monster_fill_room(LEVEL, R, SEEDS)
 
   local function calc_central_dist(mx, my)
     -- TODO: improve this
-
-    local rx1 = SEEDS[R.sx1][R.sy1].x1
-    local ry1 = SEEDS[R.sx1][R.sy1].y1
-    local rx2 = SEEDS[R.sx2][R.sy2].x2
-    local ry2 = SEEDS[R.sx2][R.sy2].y2
+    local rx1, ry1, rx2, ry2
+    if R.is_story_room and type(R.cells) == "table" then
+      for _, cell in ipairs(R.cells) do
+        local S = cell.seed
+        if S and S.x1 then
+          rx1 = rx1 and math.min(rx1, S.x1) or S.x1
+          ry1 = ry1 and math.min(ry1, S.y1) or S.y1
+          rx2 = rx2 and math.max(rx2, S.x2) or S.x2
+          ry2 = ry2 and math.max(ry2, S.y2) or S.y2
+        end
+      end
+    else
+      rx1 = SEEDS[R.sx1][R.sy1].x1
+      ry1 = SEEDS[R.sx1][R.sy1].y1
+      rx2 = SEEDS[R.sx2][R.sy2].x2
+      ry2 = SEEDS[R.sx2][R.sy2].y2
+    end
+    if not rx1 then return 0 end
 
     local cent_x, cent_y = geom.box_mid(rx1, ry1, rx2, ry2)
 
@@ -1631,8 +1650,11 @@ function Monster_fill_room(LEVEL, R, SEEDS)
     end
 
     -- look toward something [or away from something]
+    if focus and not (focus.mx or focus.x) then focus = nil end
     if focus then
-      local ang = angle_between_points(x, y, focus.mx, focus.my)
+      local fx = focus.mx or focus.x
+      local fy = focus.my or focus.y
+      local ang = angle_between_points(x, y, fx, fy)
 
       if away then
         ang = geom.angle_add(ang, 180)
@@ -1839,6 +1861,11 @@ function Monster_fill_room(LEVEL, R, SEEDS)
     LEVEL.mon_stats = LEVEL.mon_stats or {}
     LEVEL.mon_stats[mon] = (LEVEL.mon_stats[mon] or 0) + 1
 
+    if R.is_story_room and TAK4_STORY_GAMEPLAY and
+       TAK4_STORY_GAMEPLAY.note_placed then
+      TAK4_STORY_GAMEPLAY.note_placed(R, "monster", 1, x, y, z)
+    end
+
     -- 4TAK coop population: a fraction of the monsters are added a
     -- second time with SPAWNFLAG_COOP_ONLY (0x4000).  They are ignored in
     -- single player and the 4TAK game DLL scales their health for coop.
@@ -1988,6 +2015,10 @@ function Monster_fill_room(LEVEL, R, SEEDS)
     local props = {}
 
     Trans.entity(ent_name, x, y, z, props)
+    if R.is_story_room and TAK4_STORY_GAMEPLAY and
+       TAK4_STORY_GAMEPLAY.note_placed then
+      TAK4_STORY_GAMEPLAY.note_placed(R, "decor", 1, x, y, z)
+    end
   end
 
 
@@ -2101,6 +2132,12 @@ function Monster_fill_room(LEVEL, R, SEEDS)
     -- depends on the relative toughness of the monster
     if rand.odds(R.baddie_far_prob) then
       reqs.baddie_far = 1
+    end
+
+    if story_target then
+      local remaining = story_target - #R.monster_list
+      if remaining <= 0 then return 0 end
+      if count > remaining then count = remaining end
     end
 
     for i = 1, count do
@@ -2258,7 +2295,8 @@ gui.debugf("wants =\n%s\n\n", table.tostr(wants))
     -- add these monsters until list is empty or no more spots
 
     while not table.empty(want2) and
-          not table.empty(R.mon_spots)
+          not table.empty(R.mon_spots) and
+          (not story_target or #R.monster_list < story_target)
     do
       local mon  = rand.key_by_probs(want2)
       local info = GAME.MONSTERS[mon]
@@ -2293,6 +2331,8 @@ gui.debugf("wants =\n%s\n\n", table.tostr(wants))
 
     local want_total = math.floor(tally * qty / 100 + gui.random())
 
+    -- Story rooms execute their normal room budget ceiling directly.
+    if story_target then want_total = story_target end
 
     -- determine how many of each kind of monster we want
     local wants = how_many_dudes(palette, want_total)
@@ -2492,6 +2532,12 @@ gui.debugf("wants =\n%s\n\n", table.tostr(wants))
 
     gui.debugf("monsters_in_cage: %d (of " .. total .. ") qty=%1.1f\n", want, qty)
 
+    if story_target then
+      local remaining = story_target - #R.monster_list
+      if remaining <= 0 then return end
+      if want > remaining then want = remaining end
+    end
+
     for i = 1, want do
       -- ensure first monster in present in all skills
       local all_skills = (i == 1)
@@ -2642,6 +2688,35 @@ gui.debugf("   doing spot : Mon=%s\n", tostring(mon))
 
 
     fill_monster_map(palette)
+
+    -- Story budget fallback: guarantee the allocated normal room count when
+    -- palette rounding/horde limits left slots open, using the same danger
+    -- palette, gates and spot/placement helpers.
+    if story_target and #R.monster_list < story_target then
+      local pool = {}
+      for mon, prob in pairs(palette or {}) do
+        if prob > 0 and GAME.MONSTERS[mon] then pool[mon] = prob end
+      end
+      if table.empty(pool) then
+        for mon, _ in pairs(R.zone and R.zone.mon_palette or {}) do
+          local prob = prob_for_mon(mon, nil)
+          if prob > 0 then pool[mon] = prob end
+        end
+      end
+      local guard = 0
+      while #R.monster_list < story_target and
+            not table.empty(R.mon_spots) and
+            not table.empty(pool) and guard < 128 do
+        guard = guard + 1
+        local mon = rand.key_by_probs(pool)
+        local spot = grab_monster_spot(mon, nil, {})
+        if not spot then
+          pool[mon] = nil
+        else
+          place_in_spot(mon, spot, nil)
+        end
+      end
+    end
 
 
     -- TODO : determine 'num_kinds' param properly
@@ -2867,6 +2942,11 @@ function Monster_make_battles(LEVEL, SEEDS)
     Item_simulate_battle(LEVEL, R)
 
     gui.ticker()
+  end
+
+  if GAME.format == "4TAK" and TAK4_STORY_GAMEPLAY and
+     TAK4_STORY_GAMEPLAY.run_encounters then
+    TAK4_STORY_GAMEPLAY.run_encounters(LEVEL, SEEDS)
   end
 
   Monster_show_stats(LEVEL)

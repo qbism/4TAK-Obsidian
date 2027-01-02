@@ -993,6 +993,11 @@ function Mezzanine_place_gameplay_all(LEVEL)
   local placed = 0
 
   for _, MEZ in pairs(LEVEL.mezzanines) do
+    -- Storey tower/gallery plates are ordinary story rooms now: their items,
+    -- encounters and prefab dressing execute through the normal story
+    -- pipeline. Keep the legacy one-pickup shortcut only for non-storey
+    -- mezzanines.
+    if MEZ.kind == "storey" or MEZ.entry then goto skip_storey_plate end
     local z = MEZ.floor_h
 
     local function blocked(x, y, dz)
@@ -1208,6 +1213,7 @@ function Mezzanine_place_gameplay_all(LEVEL)
           tostring(info.id or mon), best.x, best.y, z, owner(best))
       end
     end
+    ::skip_storey_plate::
   end
 
   gui.printf("MEZZANINE: placed %d gameplay entities on upper floors\n", placed)

@@ -11,6 +11,8 @@ do
 
   dofile("scripts/seed.lua")
   dofile("scripts/vertical_4TAK.lua")
+  dofile("scripts/story_context_4TAK.lua")
+  dofile("scripts/story_gameplay_4TAK.lua")
 
   if not math.clamp then
     function math.clamp(a, x, b) return math.max(a, math.min(x, b)) end
@@ -538,6 +540,403 @@ do
       and plain.interest.story_secrets == 0)
     Level_balance_report(plain)
     assert(plain.tak4_supply.story_rooms == 0)
+  end
+
+  -- ---------------------------------------------------------------------
+  -- 6. Stage D2: story-local spots, prefab dressing, placement bookkeeping,
+  --    secret slots, normal encounter wiring and legacy shortcut removal.
+  -- ---------------------------------------------------------------------
+  do
+    local G = assert(TAK4_STORY_GAMEPLAY, "story gameplay module missing")
+    local gui_names = { "spots_begin", "spots_fill_poly", "spots_fill_box",
+      "spots_apply_brushes", "spots_get_items", "spots_get_mons",
+      "spots_end", "trace_ray", "ticker", "random" }
+    local saved_gui_spots = {}
+    for _, name in ipairs(gui_names) do
+      saved_gui_spots[name] = { v = gui[name] }
+      gui[name] = nil
+    end
+    local saved_fab_pick, saved_fabricate = Fab_pick, Fabricate
+    local saved_prefabs, saved_trans = PREFABS, Trans
+    local saved_rand = rawget(_G, "rand")
+    local saved_mon = {}
+    for _, name in ipairs({ "Player_give_room_stuff", "Monster_collect_big_spots",
+      "Monster_visibility", "Monster_fill_room", "Item_simulate_battle" }) do
+      saved_mon[name] = { v = rawget(_G, name) }
+    end
+    local saved_empty = table.empty
+    if not saved_empty then
+      table.empty = function(t) return t == nil or next(t) == nil end
+    end
+    if not math.clamp then
+      function math.clamp(a, x, b) return math.max(a, math.min(x, b)) end
+    end
+    SEED_SIZE, BASE_X, BASE_Y = 128, 0, 0
+    GAME = { format = "4TAK", PICKUPS = {}, MONSTERS = {}, WEAPONS = {},
+      PLAYER_MODEL = {} }
+
+    local function make_seed(sx, sy)
+      local S = setmetatable({
+        sx = sx, sy = sy,
+        x1 = (sx - 1) * 128, y1 = (sy - 1) * 128,
+        x2 = sx * 128, y2 = sy * 128,
+        mid_x = (sx - 1) * 128 + 64, mid_y = (sy - 1) * 128 + 64,
+        edge = {}, z_spans = {},
+      }, { __index = SEED_CLASS })
+      S:set_base_area(nil)
+      return S
+    end
+    local grid = {}
+    SEED_W, SEED_H = 5, 5
+    for sx = 1, 5 do
+      grid[sx] = {}
+      for sy = 1, 5 do grid[sx][sy] = make_seed(sx, sy) end
+    end
+
+    local host = make_base("ROOM_40", { id = 40 })
+    local host_area = {
+      mode = "floor", floor_h = 0, ceil_h = 800, room = host,
+      is_closed_to_sky = function() return true end,
+    }
+    host.areas = { host_area }
+    host.theme = { name = "theme_d2", walls = { "wallx" } }
+    host.zone = { id = 9, name = "ZONE_D2" }
+    host.main_tex = "wallx"
+    host.floor_mat = "floorx"
+    host.ceil_mat = "ceilx"
+    host.light_level = "dark"
+    local lvl = {
+      name = "D2_TEST", rooms = { host }, areas = { host_area },
+      conns = {}, quests = {}, ids = {},
+      tak4_seeds = grid, tak4_seed_w = 5, tak4_seed_h = 5,
+    }
+    TAK4_ROOMS.sync_story_collection(lvl)
+
+    local function make_story(name, id, role)
+      local R = ROOM_CLASS.new_story_record(lvl, { id = id, name = name })
+      R.is_story_room = true
+      R.cells = {}
+      R.host = host
+      R.story_materials = { wall = "wallx", floor = "floorx", ceil = "ceilx" }
+      TAK4_ROOMS.set_story_fields(R, {
+        story_index = 1, floor_h = 192, ceil_h = 336, ground_datum = 0,
+        slab_owner = false, roof_owner = host,
+      })
+      R.slab_owner = R
+      table.insert(lvl.story_rooms, R)
+      TAK4_ROOMS.prepare_story_room(lvl, R, { role = role or "entry" })
+      return R
+    end
+    local function add_cell(R, S)
+      local cell = {
+        sx = S.sx, sy = S.sy, sz = 1, room = R, seed = S,
+        area = host_area, floor_h = R.floor_h, ceil_h = R.ceil_h,
+        slab_owner = R, roof_owner = host,
+      }
+      table.insert(R.cells, cell)
+      return cell
+    end
+
+    local R = make_story("STOREY_ROOM_50", 50, "entry")
+    local cells = {}
+    for _, sx in ipairs({ 2, 3 }) do
+      for _, sy in ipairs({ 2, 3 }) do
+        cells[#cells + 1] = add_cell(R, grid[sx][sy])
+      end
+    end
+    -- Shell mouths: stair on the north wall, a door on the east wall.
+    R.story_shell = {
+      stair_cuts = { { dir = 2, line = 136, u1 = 160, u2 = 352 } },
+      doors = { { kind = "door", dir = 6, line = 376, center = 256,
+        width = 192, from = R, to = host, floor_h = 192 } },
+    }
+    R.tak4_budget_used = nil
+    TAK4_ROOMS.prepare_story_room(lvl, R, { role = "entry" })
+
+    -- Mouth reservations must be respected by story-local spots.
+    local guards = G.guard_rects(lvl, R)
+    local saw_stair, saw_door = false, false
+    for _, g in ipairs(guards) do
+      if g.kind == "stair" then saw_stair = true end
+      if g.kind == "door" then saw_door = true end
+    end
+    assert(saw_stair and saw_door,
+      "guard rects missing stair/door reservations")
+
+    -- Prefab dressing through the shared selection/fabrication pipeline.
+    local dress_calls = {}
+    PREFABS = { Test_Decor = {
+      name = "Test_Decor", kind = "decor", where = "point", size = 32,
+    } }
+    Fab_pick = function(L, reqs, allow_none)
+      if reqs.kind == "decor" then return PREFABS.Test_Decor end
+      return nil
+    end
+    Fabricate = function(L, room, def, T, skins)
+      assert(room == R, "dressing must be fabricated on the story room")
+      assert(T and T.add_z == 192, "dressing must sit at story floor_h")
+      assert(skins and skins[1] and skins[1].floor == "floorx"
+        and skins[1].ceil == "ceilx" and skins[1].trim == "tak4_base_trim",
+        "story prefab skin must carry story materials")
+      table.insert(dress_calls, { def = def, T = T })
+    end
+    Trans = {
+      spot_transform = function(x, y, z, dir)
+        return { add_x = x, add_y = y, add_z = z, rotate = dir, dir = dir }
+      end,
+    }
+    local story_key_seen
+    rand = {
+      with_stream = function(key, fn)
+        story_key_seen = key
+        return fn()
+      end,
+    }
+
+    local target_dress = R.tak4_budget.dressing
+    assert(target_dress == 2, "expected 2-cell unit budget dressing")
+    G.determine_spots(lvl, grid)
+    assert(story_key_seen and story_key_seen:find("^tak4%-story%-spots:"),
+      "story spot/dressing pass must use an isolated deterministic stream")
+    assert(#dress_calls == target_dress, "dressing budget not fully executed")
+    assert(R.tak4_budget_used.dressing == target_dress)
+    assert(R.entities == target_dress)
+    assert(#R._tak4_dress_rects == target_dress)
+    assert(#R.item_spots >= 1 and #R.mon_spots >= 1,
+      "story room must receive story-local item/monster spots")
+    assert(#R.entry_spots >= 1 and R.entry_coord,
+      "story room must receive story-local entry spots")
+    assert(#R.big_spots >= 1 and #R.important_spots >= 1,
+      "story room must expose big/important story-local spots")
+    local function rect_overlap(a, b)
+      return a.x1 < b.x2 and a.x2 > b.x1 and a.y1 < b.y2 and a.y2 > b.y1
+    end
+    for _, s in ipairs(R.big_spots) do
+      assert(s.z1 == R.floor_h and s.kind == "big_item" and
+        type(s.score) == "number")
+      for _, g in ipairs(G.guard_rects(lvl, R)) do
+        assert(not rect_overlap(s, g), "big spot overlaps guard")
+      end
+    end
+    for i = 1, #R._tak4_dress_rects do
+      local a = R._tak4_dress_rects[i]
+      assert(a.x1 >= 128 and a.x2 <= 384 and a.y1 >= 128 and a.y2 <= 384,
+        "dressing prop outside story cells")
+      assert(a.x2 - a.x1 == 32 and a.y2 - a.y1 == 32)
+      for j = i + 1, #R._tak4_dress_rects do
+        local b = R._tak4_dress_rects[j]
+        assert(not rect_overlap(a, b), "dressing props overlap")
+      end
+    end
+    -- Spots: story floor Z, inside room bounds, clear of guards/dressing.
+    local function check_room_spots(room, bounds)
+      local list = {}
+      for _, s in ipairs(room.item_spots) do list[#list + 1] = s end
+      for _, s in ipairs(room.mon_spots) do list[#list + 1] = s end
+      for _, s in ipairs(list) do
+        assert(s._story_spot and s.story_room == room,
+          "story spot metadata missing")
+        assert(s.z1 == room.floor_h and s.z2 > s.z1 and s.z2 <= room.ceil_h,
+          "story spot elevation not story-local")
+        assert(s.x1 >= bounds.x1 and s.x2 <= bounds.x2 and
+          s.y1 >= bounds.y1 and s.y2 <= bounds.y2,
+          "story spot outside story cells")
+        for _, g in ipairs(G.guard_rects(lvl, room)) do
+          assert(not rect_overlap(s, g),
+            "story spot overlaps guard " .. tostring(g.kind))
+        end
+        for _, d in ipairs(room._tak4_dress_rects or {}) do
+          assert(not rect_overlap(s, d), "story spot overlaps dressing prop")
+        end
+      end
+      return #list
+    end
+    check_room_spots(R, { x1 = 128, y1 = 128, x2 = 384, y2 = 384 })
+    -- Re-running spot planning is idempotent (replaces only story-local spots).
+    local count_items, count_mons = #R.item_spots, #R.mon_spots
+    G.plan_spots(lvl, R, grid)
+    assert(#R.item_spots == count_items and #R.mon_spots == count_mons,
+      "story spot planning must be idempotent")
+    -- Reserved spanning structures make the occupied cell unavailable.
+    local cell_span = cells[1].seed
+    cell_span:add_z_span({ z1 = 200, z2 = 220, kind = "machinery",
+      owner = {}, name = "reserved span" })
+    local saw_span = false
+    for _, g in ipairs(G.guard_rects(lvl, R)) do
+      if g.kind == "span" then saw_span = true end
+    end
+    assert(saw_span, "reserved span guard missing")
+    G.plan_spots(lvl, R, grid)
+    assert(#R.item_spots >= 1 and #R.mon_spots >= 1)
+    local reserved_cell = { x1 = 128, y1 = 128, x2 = 256, y2 = 256 }
+    for _, s in ipairs(R.item_spots) do
+      assert(not rect_overlap(s, reserved_cell),
+        "item spot placed on reserved span cell")
+    end
+    for _, s in ipairs(R.mon_spots) do
+      assert(not rect_overlap(s, reserved_cell),
+        "monster spot placed on reserved span cell")
+    end
+    -- Dressing pass itself is idempotent once the budget is filled.
+    assert(G.place_dressing(lvl, R) == 0 and #dress_calls == target_dress,
+      "dressing must not double-place")
+
+    -- Engine spot-grid path uses explicit story cell polygons/bounds/floor Z.
+    local engine = { begin = 0, floor = nil, polys = 0, boxes = 0, apply = 0 }
+    gui.spots_begin = function(x1, y1, x2, y2, z, content)
+      engine.begin = engine.begin + 1
+      engine.floor = z
+      engine.bounds = { x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
+    end
+    gui.spots_fill_poly = function() engine.polys = engine.polys + 1 end
+    gui.spots_fill_box = function() engine.boxes = engine.boxes + 1 end
+    gui.spots_apply_brushes = function() engine.apply = engine.apply + 1 end
+    gui.spots_get_items = function(list)
+      list[#list + 1] = { x1 = 200, y1 = 260, x2 = 216, y2 = 276, z1 = 192, z2 = 264 }
+    end
+    gui.spots_get_mons = function(list)
+      list[#list + 1] = { x1 = 200, y1 = 260, x2 = 320, y2 = 340, z1 = 192, z2 = 320 }
+    end
+    gui.spots_end = function() end
+    local R2 = make_story("STOREY_ROOM_51", 51, "wing")
+    R2.story_shell = {
+      doors = { { kind = "door", dir = 6, line = 376, center = 256,
+        width = 192, from = R2, to = host, floor_h = 192 } },
+    }
+    for _, sx in ipairs({ 2, 3 }) do
+      for _, sy in ipairs({ 2, 3 }) do add_cell(R2, grid[sx][sy]) end
+    end
+    G.plan_spots(lvl, R2, grid)
+    assert(engine.begin == 1 and engine.apply == 1 and engine.floor == 192
+      and engine.polys == 4 and engine.boxes >= 1,
+      "engine spot path must use story cells/floor/guards")
+    assert(engine.bounds.x1 <= 128 and engine.bounds.x2 >= 384)
+    assert(#R2.item_spots >= 1 and #R2.mon_spots >= 1)
+    for _, s in ipairs(R2.item_spots) do
+      assert(s._story_spot and s.story_room == R2)
+    end
+    gui.spots_begin, gui.spots_fill_poly, gui.spots_fill_box = nil, nil, nil
+    gui.spots_apply_brushes, gui.spots_get_items, gui.spots_get_mons,
+      gui.spots_end = nil, nil, nil, nil
+    table.remove(lvl.story_rooms, #lvl.story_rooms) -- drop R2 helper room
+
+    -- Placement bookkeeping updates stats once and never touches the host.
+    local host_entities = host.entities
+    G.note_placed(R, "item", 1, 220, 300, 192)
+    G.note_placed(R, "monster", 1, 240, 300, 192)
+    assert(R.tak4_budget_used.items == 1
+      and R.tak4_budget_used.monsters == 1
+      and R.entities == target_dress + 2)
+    assert(host.entities == host_entities and host.tak4_budget_used == nil
+      and host.tak4_budget == nil and host.entities == nil,
+      "story placement bookkeeping must not mutate the host")
+
+    -- Explicit story secret rooms spend secret slots through normal targets.
+    local Rg = make_story("STOREY_ROOM_52", 52, "gallery")
+    for i = 1, 8 do add_cell(Rg, grid[2 + (i - 1) % 3][2 + math.floor((i - 1) / 3) % 3]) end
+    Rg.tak4_budget_used = nil
+    TAK4_ROOMS.prepare_story_room(lvl, Rg, { role = "gallery" })
+    assert(Rg.tak4_budget.items == 2 and Rg.tak4_budget.secrets == 2
+      and G.item_target(Rg) == 2, "non-secret gallery item target")
+    TAK4_ROOMS.set_secret(Rg, true)
+    assert(G.item_target(Rg) == 4, "explicit secret room adds secret slots")
+    G.note_placed(Rg, "item", 1)
+    G.note_placed(Rg, "item", 1)
+    G.note_placed(Rg, "secret_item", 1)
+    assert(Rg.tak4_budget_used.items == 3 and Rg.tak4_budget_used.secrets == 1)
+    G.note_placed(Rg, "secret_item", 1)
+    assert(Rg.tak4_budget_used.items == 4 and Rg.tak4_budget_used.secrets == 2)
+    assert(host.tak4_budget_used == nil, "secret slot counted on host")
+
+    -- Summary/report fields reflect actual placements and ceilings once.
+    G.summarize(lvl)
+    local S = assert(lvl.tak4_story_gameplay)
+    assert(S.used.items == 1 + 4 and S.used.secrets == 2
+      and S.used.monsters == 1 and S.used.dressing == target_dress,
+      "story summary used counts mismatch")
+    Level_balance_report(lvl)
+    local supply = assert(lvl.tak4_supply)
+    assert(supply.story_rooms == 2 and supply.story_entities ==
+      (R.entities or 0) + (Rg.entities or 0))
+    assert(supply.story_placed_items == 5 and supply.story_placed_secrets == 2
+      and supply.story_placed_monsters == 1
+      and supply.story_placed_dressing == target_dress)
+
+    -- Normal encounter pass calls the shared fill/simulation helpers once
+    -- per story room in an isolated stream and never passes a base host.
+    local calls = { fill = {}, sim = {}, big = {}, vis = {}, give = {} }
+    Player_give_room_stuff = function(level2, room)
+      assert(level2 == lvl and room ~= host)
+      calls.give[#calls.give + 1] = room
+    end
+    Monster_collect_big_spots = function(room)
+      assert(room ~= host); calls.big[#calls.big + 1] = room
+    end
+    Monster_visibility = function(room)
+      assert(room ~= host); calls.vis[#calls.vis + 1] = room
+    end
+    Monster_fill_room = function(level2, room, passed_grid)
+      assert(level2 == lvl and room ~= host and passed_grid == grid)
+      calls.fill[#calls.fill + 1] = room
+    end
+    Item_simulate_battle = function(level2, room)
+      assert(level2 == lvl and room ~= host)
+      calls.sim[#calls.sim + 1] = room
+    end
+    gui.ticker = function() end
+    local enc_key
+    rand.with_stream = function(key, fn)
+      enc_key = key
+      return fn()
+    end
+    G.run_encounters(lvl, grid)
+    assert(enc_key and enc_key:find("^tak4%-story%-encounters:"),
+      "story encounter pass must use an isolated stream")
+    assert(#calls.fill == 2 and #calls.sim == 2 and #calls.give == 2
+      and #calls.big == 2 and #calls.vis == 2)
+    assert((calls.fill[1] == R and calls.fill[2] == Rg) or
+      (calls.fill[1] == Rg and calls.fill[2] == R), "story rooms visited once")
+
+    -- Legacy per-mezzanine shortcut skips storey plates but keeps legacy
+    -- non-storey mezzanine behavior.
+    dofile("scripts/mezzanine.lua")
+    local legacy_entity_calls = 0
+    Trans = Trans or {}
+    Trans.entity = function() legacy_entity_calls = legacy_entity_calls + 1 end
+    gui.trace_ray = function() return false end
+    gui.random = function() return 0 end
+    local plate = {
+      kind = "storey", floor_h = 192, x1 = 0, y1 = 0, x2 = 256, y2 = 256,
+      room_at = function() return R end,
+    }
+    local legacy = {
+      kind = "bridge", floor_h = 192, x1 = 0, y1 = 0, x2 = 32, y2 = 32,
+      room = host,
+    }
+    local legacy_level = {
+      mezzanines = { plate, legacy }, rooms = { host },
+      mon_stats = {}, item_stats = {}, mon_count = 0,
+      storeys = { rooms = { R }, links = {}, towers = {} },
+      task4_ignore = true,
+    }
+    local before_mon = legacy_level.mon_count
+    Mezzanine_place_gameplay_all(legacy_level)
+    assert(plate.occupants == nil,
+      "storey plate must be skipped by legacy per-mezzanine gameplay")
+    assert(type(legacy.occupants) == "table",
+      "legacy non-storey mezzanine must keep its occupants behavior")
+    assert(legacy_level.mon_count == before_mon
+      and legacy_level.item_stats.hp == nil)
+    assert((R.entities or 0) == target_dress + 2,
+      "legacy shortcut must not add entities to story rooms")
+
+    -- Restore globals touched by this section.
+    for name, entry in pairs(saved_gui_spots) do gui[name] = entry.v end
+    Fab_pick, Fabricate = saved_fab_pick, saved_fabricate
+    PREFABS, Trans = saved_prefabs, saved_trans
+    for name, entry in pairs(saved_mon) do rawset(_G, name, entry.v) end
+    if saved_empty == nil then table.empty = nil end
+    rawset(_G, "rand", saved_rand)
   end
 
   _G.SEEDS = saved_seeds

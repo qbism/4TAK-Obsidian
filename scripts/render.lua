@@ -5055,6 +5055,11 @@ gui.spots_dump("Cave spot dump")
 
     find_entry_spots(R)
   end
+
+  if GAME.format == "4TAK" and TAK4_STORY_GAMEPLAY and
+     TAK4_STORY_GAMEPLAY.determine_spots then
+    TAK4_STORY_GAMEPLAY.determine_spots(LEVEL, SEEDS)
+  end
 end
 
 

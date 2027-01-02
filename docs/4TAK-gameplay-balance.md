@@ -19,14 +19,28 @@ Run `node tools/4TAKbrush/check_balance.js <map>` on the exported source.
 Use `--check` for the updated normal-size fixture only. Counts include
 prefab entities, so they can differ from the generator's internal totals.
 
-| Exported entities | Before | After |
-| --- | ---: | ---: |
-| Solo Easy / Normal / Hard | 379 / 380 / 24 | 172 / 217 / 263 |
-| Co-op only, all skills combined | 164 | 104 |
-| Health | 262 | 31 |
-| Armor | 291 | 21 |
-| Ammo | 229 | 174 |
-| Weapons / distinct types | 4 / 2 | 10 / 9 |
+| Exported entities | Before | Prior regression | Stage D2 |
+| --- | ---: | ---: | ---: |
+| Solo Easy / Normal / Hard | 379 / 380 / 24 | 172 / 217 / 263 | 165 / 209 / 251 |
+| Co-op only, all skills combined | 164 | 104 | 94 |
+| Health | 262 | 31 | 39 |
+| Armor | 291 | 21 | 19 |
+| Ammo | 229 | 174 | 170 |
+| Weapons / distinct types | 4 / 2 | 10 / 9 | 10 / 9 |
+
+Stage D2 keeps `check_balance.js --check` passing on the normal-size
+Deanship compile (`-Compile -Checks`). Story tower/gallery rooms (24 upper
+rooms over 13 storey plates in that run) now execute their own normal room
+budgets through the shared item/encounter/dressing pipeline after base rooms
+in isolated deterministic streams, replacing the legacy per-mezzanine
+storey reward shortcut (which now only runs for non-storey mezzanines). The
+D2 run reported `4TAK story gameplay: rooms=24 items=25/25 monsters=26/26
+secrets=0/2 dressing=52/52 entities=103` and generator balance `245
+monsters, 15220 HP | 3940 ammo, 1374 health, 10 weapons`; base-room
+placement/RNG remained stable because story passes run after base rooms in
+isolated streams. Explicit secret rooms can spend the remaining
+`secrets` ceiling; unassigned gallery/annex rooms leave it unspent (no
+automatic hidden-access role yet).
 
 The old Hard count reflects inverted exclusions. The baseline also
 included invalid `monster_beserk` entities and land-based flippers. These

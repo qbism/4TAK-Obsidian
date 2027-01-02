@@ -712,6 +712,12 @@ function Item_distribute_stats(LEVEL)
   for _,R in pairs(LEVEL.rooms) do
     visit_room(R)
   end
+  if GAME.format == "4TAK" and TAK4_ROOMS and
+     TAK4_ROOMS.upper_story_rooms then
+    for _,R in ipairs(TAK4_ROOMS.upper_story_rooms(LEVEL)) do
+      visit_room(R)
+    end
+  end
 
 --DEBUG:
 --  dump_results()
@@ -747,7 +753,32 @@ function Item_pickups_for_class(LEVEL, CL)
   end
 
 
+  local active_room
+
+  local function story_item_limit(R)
+    if not (GAME.format == "4TAK" and R and R.is_story_room and
+            TAK4_STORY_GAMEPLAY) then
+      return nil
+    end
+    return TAK4_STORY_GAMEPLAY.item_target(R)
+  end
+
   local function place_item(item_name, x, y, z)
+    local R = active_room
+    local secret_slot = false
+    if GAME.format == "4TAK" and R and R.is_story_room and
+       TAK4_STORY_GAMEPLAY then
+      local limit = story_item_limit(R)
+      local used = TAK4_STORY_GAMEPLAY.used(R)
+      local have = (used and used.items) or 0
+      if limit and have >= limit then return false end
+      if R.is_secret and type(R.tak4_budget) == "table" and
+         (R.tak4_budget.secrets or 0) > 0 and
+         have >= (R.tak4_budget.items or 0) then
+        secret_slot = true
+      end
+    end
+
     local props = {}
 
     if PARAM.use_spawnflags then
@@ -760,13 +791,19 @@ function Item_pickups_for_class(LEVEL, CL)
     LEVEL.item_stats[item_name] = (LEVEL.item_stats[item_name] or 0) + 1
 
     Trans.entity(item_name, x, y, z, props)
+    if GAME.format == "4TAK" and R and R.is_story_room and
+       TAK4_STORY_GAMEPLAY then
+      TAK4_STORY_GAMEPLAY.note_placed(R,
+        secret_slot and "secret_item" or "item", 1, x, y, z)
+    end
+    return true
   end
 
 
   local function place_item_in_spot(item_name, spot)
     local x, y = geom.box_mid(spot.x1, spot.y1, spot.x2, spot.y2)
 
-    place_item(item_name, x, y, spot.z1)
+    return place_item(item_name, x, y, spot.z1)
   end
 
 
@@ -1021,10 +1058,26 @@ function Item_pickups_for_class(LEVEL, CL)
 
   local function pickups_in_room(R)
     if table.empty(GAME.PICKUPS) then
+      active_room = nil
       return
     end
 
+    active_room = R
+    if GAME.format == "4TAK" and R.is_story_room and
+       TAK4_STORY_GAMEPLAY then
+      R.item_stats = R.item_stats or {}
+      if not R.item_stats[CL] then
+        R.item_stats[CL] = {}
+        for cname, _ in pairs(GAME.PLAYER_MODEL) do
+          R.item_stats[cname] = R.item_stats[cname] or {}
+        end
+      end
+    end
     local stats = R.item_stats[CL]
+    if not stats then
+      active_room = nil
+      return
+    end
     local item_list = {}
 
     -- at least have health inside
@@ -1091,6 +1144,7 @@ function Item_pickups_for_class(LEVEL, CL)
     table.sort(item_list, compare_items)
 
     place_item_list(R, item_list)
+    active_room = nil
   end
 
 
@@ -1194,7 +1248,9 @@ function Item_pickups_for_class(LEVEL, CL)
 
         local spot = item and free_spot(R)
         if spot then
+          active_room = R
           place_item_in_spot(item.name, spot)
+          active_room = nil
           if add_ammo then
             ammo = ammo + item.give[1].count
           else
@@ -1202,6 +1258,112 @@ function Item_pickups_for_class(LEVEL, CL)
           end
         end
       end
+    end
+  end
+
+  -- 4TAK story-room normal item budget execution. Runs after base rooms in
+  -- an isolated RNG stream so base room placement/output is unchanged.
+  if GAME.format == "4TAK" and TAK4_STORY_GAMEPLAY and TAK4_ROOMS and
+     TAK4_ROOMS.upper_story_rooms then
+    local story_rooms = TAK4_ROOMS.upper_story_rooms(LEVEL)
+    local function run_story_items()
+      local function pick_story_important(R)
+        local tab = {}
+        for name, info in pairs(GAME.PICKUPS or {}) do
+          local prob = info.add_prob or 0
+          if prob > 0 then
+            if info.kind == "powerup" then
+              tab[name] = prob * 2
+            elseif (info.rank or 0) >= 2 then
+              tab[name] = prob * 2
+            elseif (name == "mega" or name == "medikit") and
+                   OB_CONFIG.health ~= "none" and
+                   HEALTH_FACTORS[OB_CONFIG.health] then
+              tab[name] = prob * HEALTH_FACTORS[OB_CONFIG.health]
+            end
+          end
+        end
+        if table.empty(tab) then return nil end
+        return GAME.PICKUPS[rand.key_by_probs(tab)]
+      end
+
+      local function supply_pickup(R)
+        local stats = (R.item_stats and R.item_stats[CL]) or {}
+        if stats.health and stats.health > 0 and OB_CONFIG.health ~= "none" then
+          local item, count = decide_pickup(R, "health", stats.health)
+          if item then return item, count end
+        end
+        local ammo_stats = {}
+        for stat, qty in pairs(stats) do
+          if stat ~= "health" and qty > 0 then
+            ammo_stats[stat] = qty
+          end
+        end
+        for stat, _ in pairs(ammo_stats) do
+          local item, count = decide_pickup(R, stat, 10)
+          if item then return item, count end
+        end
+        -- No simulated supply demand: fall back to ordinary pickup tables.
+        local input = {}
+        for name, info in pairs(GAME.PICKUPS or {}) do
+          local prob = info.add_prob or 0
+          if prob > 0 and info.give and info.give[1] then
+            if info.give[1].ammo then
+              input[name] = prob
+            elseif info.give[1].health and OB_CONFIG.health ~= "none" then
+              input[name] = prob
+            end
+          end
+        end
+        if table.empty(input) then return nil end
+        return GAME.PICKUPS[rand.key_by_probs(input)], 1
+      end
+
+      for _, R in ipairs(story_rooms) do
+        if R.is_story_room and R.tak4_budget and
+           R.tak4_budget.eligible ~= false then
+          local target = TAK4_STORY_GAMEPLAY.item_target(R)
+          if target > 0 then
+            active_room = R
+            local used = TAK4_STORY_GAMEPLAY.used(R)
+            -- One normal important reward per story room (prefers big spot).
+            if (used.items or 0) < target then
+              local important = pick_story_important(R)
+              if important then
+                place_item_list(R, { {
+                  item = important, count = 1, is_storage = true,
+                  random = 0,
+                } })
+              end
+            end
+            if (used.items or 0) < target then
+              pickups_in_room(R)
+              active_room = R
+            end
+            local guard = 0
+            while (used.items or 0) < target and guard < target * 4 + 8 do
+              guard = guard + 1
+              local item, _count = supply_pickup(R)
+              if not item then break end
+              local before = used.items or 0
+              place_item_list(R, { {
+                item = item, count = 1, random = 0,
+              } })
+              if (used.items or 0) <= before then break end
+            end
+            active_room = nil
+          end
+        end
+      end
+    end
+    if type(rand) == "table" and type(rand.with_stream) == "function" then
+      local key = table.concat({
+        "tak4-story-pickups", tostring(LEVEL.id or 0),
+        tostring(LEVEL.tak4_retry or 0), tostring(CL),
+      }, ":")
+      rand.with_stream(key, run_story_items)
+    else
+      run_story_items()
     end
   end
 end
@@ -1221,6 +1383,12 @@ function Item_add_pickups(LEVEL)
   -- ensure item spots are fairly small
   for _,R in pairs(LEVEL.rooms) do
     R.item_spots = Monster_split_spots(R.item_spots, 25)
+  end
+  if GAME.format == "4TAK" and TAK4_ROOMS and
+     TAK4_ROOMS.upper_story_rooms then
+    for _,R in ipairs(TAK4_ROOMS.upper_story_rooms(LEVEL)) do
+      R.item_spots = Monster_split_spots(R.item_spots, 25)
+    end
   end
 
   for CL,_ in pairs(LEVEL.hmodels) do

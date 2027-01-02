@@ -255,12 +255,26 @@ room clusters, not as isolated-room fallbacks.
   through unified link views; quest reachability/layout and arc/interest/
   balance reports include story rooms/links when storeys exist while
   pre-build behavior stays base-only. Base room budgets/placement stats and
-  generated geometry are unchanged. Remaining: D2 executes the prepared
-  budgets/dressing/encounters/secrets with story-local spots (and removes the
-  legacy per-mezzanine storey reward shortcut once parity is complete);
-  below-ground stories (stage C) remain deferred. Architectural-only gaps
-  remain floor/ceiling content prefabs, door-leaf entities and diagonal
-  story-cell window candidates.
+  generated geometry are unchanged (D2 executes the prepared budgets).
+- Landed story gameplay execution/spots/dressing (stage D2): story rooms now
+  receive story-local placement context/spots derived from their own cells
+  and shared engine spot grid (`TAK4_STORY_GAMEPLAY` in
+  `scripts/story_gameplay_4TAK.lua`), with wall/trim clearance, doorway/arch,
+  stair cut/landing, bridge mouth, railing/solid/span reservations and an
+  explicit geometric fallback. Normal encounter and pickup pipelines include
+  story rooms after base rooms in isolated deterministic streams, execute
+  `tak4_budget` items/monsters/dressing and explicit secret-slot ceilings,
+  update `LEVEL.mon_stats`/`LEVEL.item_stats`/`LEVEL.mon_count`,
+  `R.entities`/`tak4_budget_used`, and log `4TAK story spots:`/`4TAK story
+  gameplay:` plus balance placed fields. Small non-blocking point decor
+  prefabs (`size<=32`) are dressed through shared `Fab_pick`/`Fabricate`/
+  story skinning; the legacy per-mezzanine storey reward shortcut is skipped
+  for storey plates (non-storey mezzanines keep legacy behavior). Story
+  secret rooms require explicit `is_secret`/`set_secret` (no automatic hidden
+  gallery access). Remaining gaps: story floor/ceiling content prefabs/trim
+  sinks/lights/larger prop kits, door-leaf/`func_door` story entities,
+  automatic story secret assignment/hidden access, diagonal story-cell
+  windows, and below-ground stories (stage C remains deferred).
 
 ### 2. Variable-pitch upper plates - landed
 
@@ -281,16 +295,19 @@ room clusters, not as isolated-room fallbacks.
 - Attach bridge and balcony endpoints to actual floor regions at their own
   elevations; aligned spans are preferred, with stair bridges for mismatches
   up to one pitch.
-- Remaining: story-room parity, below-ground stories, and generalized
-  stair/elevator cores not tied to the legacy mezzanine path.
+- Remaining: below-ground stories (stage C) and generalized stair/elevator
+  cores not tied to the legacy mezzanine path; story-room gameplay parity
+  landed through stage D2 (remaining D2 gaps noted above).
 
 ### 4. Navigation, gameplay and quality validation - in progress
 
 - Project every walkable floor and connector into the 4TAK nav graph.
 - Storey and gallery rooms are first-class for budgets, exposure, arc roles
-  and quest/room/link iteration (stage D1 landed); D2 still places actual
-  prefabs, starts, items, monsters, encounters and secrets on the correct
-  floor identity using story-local spots.
+  and quest/room/link iteration (stage D1 landed); stage D2 places normal
+  prefab dressing, items, monsters/encounters and explicit secret slots on
+  the correct floor identity using story-local spots (remaining gaps:
+  floor/ceiling content prefabs, door leaves, automatic hidden secrets,
+  diagonal story-cell windows, and stage C below-ground stories).
 - Check route reachability, vertical bypasses, falls/void edges, ceiling
   clearance, elevator access, and two-player landing/bridge widths.
 - Test repeated seeds, compile BSP/VIS/RAD, then inspect representative maps

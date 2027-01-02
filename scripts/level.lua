@@ -2644,6 +2644,8 @@ function Level_balance_report(LEVEL)
     mon_count, total_hp, ammo, health, weapons)
   local story_rooms, story_entities = 0, 0
   local story_items, story_mons, story_secrets, story_dressing = 0, 0, 0, 0
+  local story_placed_items, story_placed_mons = 0, 0
+  local story_placed_secrets, story_placed_dressing = 0, 0
   if GAME.format == "4TAK" and TAK4_ROOMS and TAK4_ROOMS.upper_story_rooms then
     for _,R in ipairs(TAK4_ROOMS.upper_story_rooms(LEVEL)) do
       story_rooms = story_rooms + 1
@@ -2655,17 +2657,32 @@ function Level_balance_report(LEVEL)
         story_secrets = story_secrets + (b.secrets or 0)
         story_dressing = story_dressing + (b.dressing or 0)
       end
+      local u = R.tak4_budget_used
+      if type(u) == "table" then
+        story_placed_items = story_placed_items + (u.items or 0)
+        story_placed_mons = story_placed_mons + (u.monsters or 0)
+        story_placed_secrets = story_placed_secrets + (u.secrets or 0)
+        story_placed_dressing = story_placed_dressing + (u.dressing or 0)
+      end
     end
     if story_rooms > 0 then
-      gui.printf("Balance: story rooms=%d distinct entities=%d budget_items=%d budget_monsters=%d budget_secrets=%d budget_dressing=%d\n",
-        story_rooms, story_entities, story_items, story_mons, story_secrets, story_dressing)
+      gui.printf("Balance: story rooms=%d distinct entities=%d budget_items=%d budget_monsters=%d budget_secrets=%d budget_dressing=%d placed_items=%d placed_monsters=%d placed_secrets=%d placed_dressing=%d\n",
+        story_rooms, story_entities, story_items, story_mons, story_secrets, story_dressing,
+        story_placed_items, story_placed_mons, story_placed_secrets, story_placed_dressing)
+    end
+    if TAK4_STORY_GAMEPLAY and TAK4_STORY_GAMEPLAY.summarize then
+      TAK4_STORY_GAMEPLAY.summarize(LEVEL)
     end
   end
   if GAME.format == "4TAK" then
     LEVEL.tak4_supply = {hp=total_hp,ammo=ammo,health=health,weapons=weapons,
       story_rooms=story_rooms,story_entities=story_entities,
       story_budget_items=story_items,story_budget_monsters=story_mons,
-      story_budget_secrets=story_secrets,story_budget_dressing=story_dressing}
+      story_budget_secrets=story_secrets,story_budget_dressing=story_dressing,
+      story_placed_items=story_placed_items,
+      story_placed_monsters=story_placed_mons,
+      story_placed_secrets=story_placed_secrets,
+      story_placed_dressing=story_placed_dressing}
   end
 
   if total_hp > 0 then

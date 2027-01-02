@@ -23,7 +23,8 @@ the phase table says otherwise.
   no `require`). Keep the order unless a dependency actually changes.
 - Public module APIs are **module-prefixed global tables/functions**:
   `TAK4_VERTICAL`, `TAK4_ROOMS`, `TAK4_STOREYS`, `TAK4_FACILITY`,
-  `TAK4_GEOMETRY`, `TAK4_MACHINERY`, `TAK4_STORY_CONTEXT`, `ROOM_CLASS`,
+  `TAK4_GEOMETRY`, `TAK4_MACHINERY`, `TAK4_STORY_CONTEXT`,
+  `TAK4_STORY_GAMEPLAY`, `ROOM_CLASS`,
   `AREA_CLASS`, `SEED_CLASS`, etc. Class tables end in `_CLASS`; 4TAK-specific
   modules use the `TAK4_` or `_4TAK` prefix.
 - File-local helpers stay `local`. Prefer local functions/tables over adding
@@ -53,7 +54,8 @@ Inside `rooms-and-architecture` (`Room_build_all` in `scripts/room.lua`):
 7. decoration pass 2, vistas, borders, autodetail, cage rails, corners;
 8. render properties/chunks/skies/areas;
 9. `TAK4_FACILITY.install`, `Seed_validate_z_spans`, triggers and
-   placement spots (`Render_determine_spots`).
+   placement spots (`Render_determine_spots`: base rooms first, then the
+   `TAK4_STORY_GAMEPLAY` dressing + story-local spot pass).
 
 Base rooms and areas exist from `topology`. Heights, materials and vertical
 spans appear later in `rooms-and-architecture`. The canonical
@@ -68,8 +70,11 @@ context during render (substep 8), and `TAK4_VERTICAL.index` refreshes story
 exposure, normalizes story links and prepares ordinary story metadata/
 `tak4_budget` (`TAK4_ROOMS.prepare_level`; `ArcTAK4_sync_story_rooms` when the
 arc module is loaded). All geometry and entities must be emitted before
-`navigation` (`NavTAK4_build`). Story budgets/dressing/encounters are prepared
-metadata only in stage D1; their actual placement is stage D2.
+`navigation` (`NavTAK4_build`). Stage D1 prepared the story metadata/budget
+ceilings; stage D2 executes them in `encounters`/`pickups` (story rooms run
+after base rooms in isolated deterministic streams) and in the
+`Render_determine_spots` story pass. The legacy `upper-floor-gameplay` pass
+keeps only non-storey mezzanines; storey plates are skipped.
 
 ---
 
@@ -263,10 +268,11 @@ Ownership and constraints:
   operate on base rooms; story rooms share the record shape and metatable where
   safe and receive ordinary room-facing metadata (`TAK4_ROOMS.prepare_story_room`)
   without owning host base areas. Base rooms own their `Area`/chunk/edge
-  graph and are in `LEVEL.rooms`. Pre-build quests (and actual entity placement
-  until D2) still iterate `LEVEL.rooms`; unified gameplay/report/quest helpers
-  use `TAK4_ROOMS.each_playable`/`playable_rooms` and normal room links when
-  storeys exist.
+  graph and are in `LEVEL.rooms`. Pre-build quest planning still iterates
+  `LEVEL.rooms`; base placement loops run base rooms first, then story rooms
+  execute through the normal shared helpers in isolated streams when storeys
+  exist; unified gameplay/report/quest helpers use
+  `TAK4_ROOMS.each_playable`/`playable_rooms` and normal room links.
 - Upper story/gallery rooms use the shared `ROOM_CLASS`-compatible shape and
   are **not** in `LEVEL.rooms`; see below. Their `conns` hold normal story-link
   records, but base room `conns`/ownership/seeds are never rewritten when
@@ -275,6 +281,12 @@ Ownership and constraints:
   `rooms-and-architecture`; entity/pickup stats are placed in `encounters` and
   `pickups`; navigation reads the finished graph. Never modify the base room
   graph while growing upper wings.
+- Pre-build quest planning still iterates `LEVEL.rooms`. In `Render_determine_spots`,
+  `encounters` (`Monster_make_battles`) and `pickups` (`Item_add_pickups`), base
+  rooms run first with their original RNG stream; upper story rooms then run
+  through the normal shared helpers in isolated deterministic streams
+  (`tak4-story-*`) so base room placement/output/RNG stays stable. Story rooms
+  never use base 2D spots or global `SEEDS` for their placement context.
 
 ---
 
@@ -357,7 +369,7 @@ structure ownership.
 | `tower` | Owning `STOREY_TOWER` (present through `construct`). |
 | `is_story_room` | `true`; checked by `TAK4_ROOMS.is_story_room`. |
 | `svolume` | Starts `0`; refreshed later by `TAK4_ROOMS.refresh_room` to cell count. |
-| baseline `ROOM_CLASS` arrays | `areas`, `seeds`, `conns`, `goals`, `stairs`, `mon_spots`, `item_spots`, `big_spots`, `entry_spots`, `important_spots`, `floor_chunks`, `ceil_chunks`, `liquid_chunks`, etc. are fresh empty arrays from `ROOM_CLASS.new_record`; placeholders for parity, not populated gameplay records yet. `floor_chunks`/`ceil_chunks`/`liquid_chunks` are ROOM_CLASS placeholders and stay distinct from `story_chunks`. |
+| baseline `ROOM_CLASS` arrays | `areas`, `seeds`, `conns`, `goals`, `stairs`, `mon_spots`, `item_spots`, `big_spots`, `entry_spots`, `important_spots`, `floor_chunks`, `ceil_chunks`, `liquid_chunks`, etc. are fresh empty arrays from `ROOM_CLASS.new_record`. Stage D2 populates the story-local placement spots (`mon_spots`/`item_spots`/`big_spots`/`entry_spots`/`important_spots`) and placement counters; `floor_chunks`/`ceil_chunks`/`liquid_chunks` remain ROOM_CLASS placeholders and stay distinct from `story_chunks`. |
 
 Optional/later fields:
 
@@ -368,10 +380,13 @@ Optional/later fields:
   during construction with an explicit grid and again via
   `TAK4_ROOMS.refresh_all` at the end of `TAK4_VERTICAL.index`. Base rooms do
   not receive exposure metadata.
-- `entities` is incremented by `Mezzanine_place_gameplay_all` through
-  `room_at` for placement reporting; navigation reads `room.entities or 0`.
+- `entities` counts placed story gameplay entities (items, monsters, dressing
+  prefabs and any encounter decor) through `TAK4_STORY_GAMEPLAY.note_placed`;
+  navigation reads `room.entities or 0`. Legacy
+  `Mezzanine_place_gameplay_all` only increments entities/occupants for
+  non-storey mezzanines now; storey plates are skipped.
 
-### Story gameplay metadata and budgets (stage D1)
+### Story gameplay metadata and budgets (stage D1 metadata, stage D2 execution)
 
 `TAK4_ROOMS.prepare_story_room(LEVEL,R,opts)` (called from
 `new_story_room`, story build refresh and `TAK4_VERTICAL.index` via
@@ -405,9 +420,90 @@ host base room:
   `dressing = max(1, units*2)`; plus `role`, `cells`, `pressure`, `arc_role`,
   `secret_room`, `eligible=true`. This replaces no legacy rules and is not the
   legacy per-mezzanine one-pickup shortcut; base room budgets/placement stats
-  stay unchanged in D1. D2 will add actual placement/dressing/encounters/
-  secrets with story-local spots and may add execution counters alongside
-  these ceilings.
+  stay unchanged. Stage D2 executes these ceilings with story-local spots.
+- Execution counters/fields (stage D2): `tak4_budget_used = {items=,
+  monsters=, secrets=, dressing=, decor=?}` (items counts all placed pickups;
+  secrets counts extra explicit-secret-slot pickups; decor counts optional
+  encounter prop entities); `story_spot_count = {items=, monsters=}`;
+  `_tak4_dress_rects` (internal list of placed dressing footprints/defs);
+  `openness` and `lev_along` copied from the host when present (defaults
+  `0.5`/`0`). `TAK4_ROOMS.prepare_story_room` never resets existing counters.
+
+#### Stage D2 story-local spots, placement and dressing
+
+- `scripts/story_gameplay_4TAK.lua` (`TAK4_STORY_GAMEPLAY`, imported after
+  `story_context_4TAK`) owns the story placement pass. `determine_spots`
+  runs from `Render_determine_spots` after base rooms: first small prefab
+  dressing (`place_dressing`), then story-local spot generation
+  (`plan_spots`). It runs in an isolated deterministic RNG stream
+  `tak4-story-spots:<level>:<retry>`.
+- Spot guards (`guard_rects`) derive from story cells, `story_shell`
+  openings/doors/stair cuts, room-local `story_edges`, incident normal
+  story links (door mouths, stair landing/return-flight cuts using
+  `center`/`departure`, bridge endpoints), solid entities, dressing
+  footprints, overlapping machinery/motion reservations and non-room
+  reserved spans (`machinery`/`crossing`/`stair`/`bridge`). Wall/trim inset
+  for geometric free space is 32 units; door/arch threshold depth 48, stair
+  cut/landing 72, bridge mouth 64, with 16 beside mouths.
+- Engine path: when `gui.spots_begin`/`spots_fill_poly`/`spots_fill_box`/
+  `spots_apply_brushes`/`spots_get_items`/`spots_get_mons` exist, each story
+  room uses the same spot grid as base rooms over its own cell polygons at
+  its own `floor_h`, reserves guard boxes as `SPOT_LEDGE`, applies emitted
+  story geometry/props, then keeps the returned item/monster rectangles with
+  story metadata. A geometric free-space fallback (cell rects minus guards,
+  16x16 item squares and 40+ monster rectangles up to 224) is used in
+  standalone tests or when the engine grid returns too few spots; an item
+  spot is synthesized from a free monster rectangle if needed. If no large
+  monster spot qualifies for `Monster_collect_big_spots`, one guard-free
+  free-space `big_item` marker is added to `big_spots` so normal important
+  rewards can use the big-spot path. Spots carry `_story_spot=true`,
+  `story_room=R`, `z1=floor_h`, `z2 <= ceil_h`; no base 2D spots or global
+  `SEEDS` are consulted for story placement.
+- `entry_spots` get 64x64 interior markers near incident stair/door/bridge
+  mouths (fallback cell center) and populate `entry_coord` through
+  `ROOM_CLASS.add_entry_spot`; `important_spots` copy up to two large
+  (`>=128x128`) monster spot markers or the big-item marker when none
+  qualify. `ROOM_CLASS.furthest_dist_from_entry`
+  and `Monster` central-distance/angle helpers use story cells/entry coords
+  rather than `SEEDS`/host bounds.
+- Prefab dressing (`place_dressing`) uses shared `Fab_pick` with
+  `kind="decor"`, `where="point"`, `size<=32` (small non-blocking wall/free
+  corner props), `Fabricate` and `TAK4_STORY_CONTEXT.prefab_skin` / story
+  materials, at most one prop per story cell, clear of guards/dressing and
+  trace-checked when `gui.trace_ray` exists. Target is
+  `tak4_budget.dressing`; no story floor/ceiling content prefabs, sinks,
+  lights or larger prop kits are added in D2 (documented remaining gap).
+- Normal encounter pass (`TAK4_STORY_GAMEPLAY.run_encounters`) runs after
+  base rooms in `Monster_make_battles` under
+  `tak4-story-encounters:<level>:<retry>` with `Player_give_room_stuff`,
+  `Monster_collect_big_spots`, `Monster_visibility`, `Monster_fill_room`,
+  `Item_simulate_battle`. `Monster_fill_room` treats
+  `R.tak4_budget.monsters` as the story monster count target, reuses normal
+  palette/zone/theme/arc/pressure/size/weapon gates and spot placement, and
+  fills any remaining budget slots from the same allowed palette; secret
+  rooms honor `OB_CONFIG.secret_monsters` and rail/gate rules. Placement
+  increments `LEVEL.mon_count`/`mon_stats` and story counters/entities once.
+- Normal pickup pass includes story rooms in `Item_distribute_stats`;
+  `Item_pickups_for_class` runs a story pass after base rooms in
+  `tak4-story-pickups:<level>:<retry>:<class>`. Each story room gets one
+  normal important reward (normal pickup tables, stored on a big spot when
+  available) plus health/ammo/normal pickups until `tak4_budget.items` is
+  reached (capped there; guarded placement uses normal `Trans.entity` and
+  `LEVEL.item_stats`). Explicit `is_secret` story rooms add
+  `tak4_budget.secrets` extra secret-slot pickups and use the normal secret
+  item bonus path; non-secret gallery/annex rooms leave their secret ceiling
+  unspent (D2 does not auto-hide gallery access).
+- Legacy `Mezzanine_place_gameplay_all` skips storey plates
+  (`MEZ.kind=="storey"` or `MEZ.entry`) so story rooms are placed exactly
+  once by the normal pipeline; non-storey legacy mezzanines keep their old
+  one-reward/small-encounter behavior and `occupants`.
+- Logs/reports: `4TAK story spots: rooms=... item_spots=... mon_spots=...
+  big_spots=... entry_spots=... important_spots=...`,
+  `4TAK story gameplay: rooms=... items=placed/budget monsters=...
+  secrets=... dressing=... entities=...`, and `Balance: story ... placed_*=`
+  plus `LEVEL.tak4_supply.story_placed_*`/`LEVEL.tak4_story_gameplay`.
+  `R.entities` counts actual placed item/monster/dressing/decor entities per
+  story room and is printed in `NAV: <STOREY_ROOM> ... entities=N`.
 
 ### Compatibility view (`LEVEL.storeys.rooms`)
 
@@ -593,12 +689,14 @@ Optional/later fields:
 
 Lifecycle: built during `rooms-and-architecture` substep 6. Legacy-platform
 gameplay/placement (`Mezzanine_place_gameplay_all`) runs in
-`upper-floor-gameplay` and iterates `LEVEL.mezzanines` (including storey
-plates), setting `occupants` and incrementing `MEZ.room.entities` through
-`room_at`. Base vs story: the record is a builder/navigation plate; the
-actual story room identities are the upper `STOREY_ROOM` records in canonical
-`LEVEL.story_rooms` (also present in the deprecated `LEVEL.storeys.rooms`
-view as the same references).
+`upper-floor-gameplay` for **non-storey** mezzanines only (it skips
+`MEZ.kind=="storey"`/`MEZ.entry` plates), setting `occupants` and incrementing
+`MEZ.room.entities` through `room_at`. Storey plates get their `occupants`
+from `TAK4_STORY_GAMEPLAY.note_placed` (used by key relocation) and their
+story rooms are placed by the normal story pipeline. Base vs story: the
+record is a builder/navigation plate; the actual story room identities are
+the upper `STOREY_ROOM` records in canonical `LEVEL.story_rooms` (also present
+in the deprecated `LEVEL.storeys.rooms` view as the same references).
 
 ---
 
@@ -834,6 +932,7 @@ base and story rooms without reading global `SEEDS`:
 | `TAK4_STORY_CONTEXT.render_rooms(LEVEL)` | Upper/negative story rooms carrying story chunks for the render pass. |
 | `TAK4_STORY_CONTEXT.refresh_exposure(LEVEL, R, ctx_or_grid)` | Refresh story exposure/cell counts with explicit context/grid semantics. |
 | `TAK4_STORY_CONTEXT.window_eligible(ctx_or_R, dir)` / `TAK4_ROOMS.window_eligible(LEVEL, R, dir, ctx_or_grid)` | Window eligibility from exposure: `open`/`sky`/`yard` are eligible (`(true, kind)`), sealed/nil is `(false, nil)`; `dir=nil` asks whether any edge is exposed. |
+| `TAK4_STORY_CONTEXT.prefab_skin(rctx, material, prefix)` | Shared story material skin (`wall`/`outer`/`floor`/`ceil`/`trim`/`panel`) used by B2 shell windows/frames and D2 story prefab dressing. |
 
 Shared render helpers (`Render_edge`, `Render_chunk`, `Render_junction`,
 `Render_floor`, `Render_ceiling`, `Render_void_area`, `Render_all_chunks`,
@@ -849,17 +948,16 @@ interior dividers, stair cuts and bridge mouths stay opaque/solid and are never
 window candidates. Base rooms keep their existing window/prefab logic and
 RNG stream.
 
-Stage B2 does not add gameplay prefabs/budgets, room roles/objectives, floor
-or ceiling content prefabs, door-leaf entities or below-ground stories. Those
-remain stage D (plus deferred stage C) work.
-
-Deferred: full story/gallery gameplay parity (unified budget units, room
-roles/env/theme on story records, prefab/window placement on story edges,
-quest/reachability integration, seeded `areas`/`conns`/`goals` population) is
-item 3 of the vertical migration and is intentionally **not** performed here.
-Where exposure semantics remain conservative (occupied-neighbour sealing,
-sealed missing data), follow up with targeted tests before enabling new
-gameplay.
+Stage B2 is architectural-only; stage D1 added story metadata/budgets/normal
+links and stage D2 adds the `TAK4_STORY_GAMEPLAY` execution pass described
+above (story-local spots, prefab dressing, normal encounter/pickup budgets,
+explicit secrets, legacy storey shortcut removal). D2 still does not add
+story floor/ceiling content prefabs or trim sinks, larger prop kits,
+door-leaf/func_door story entities, automatic hidden-secret access, diagonal
+story-cell windows/prefabs, or below-ground stories (stage C remains
+deferred). Where exposure semantics remain conservative
+(occupied-neighbour sealing, sealed missing data), follow up with targeted
+tests before enabling new gameplay.
 
 ---
 
@@ -909,9 +1007,9 @@ changing existing field meanings.
 | Elevation queries | Ground only | Explicit `z`; use `space.room` / `cell.room` for identity |
 | Room iteration | `LEVEL.rooms` (`TAK4_ROOMS.each_base`) | Canonical `LEVEL.story_rooms` via `upper_story_rooms` (`TAK4_ROOMS.each_story`); deprecated `LEVEL.storeys.rooms` view |
 | Unified iteration | `TAK4_ROOMS.each_playable`/`playable_rooms` = base + upper story rooms once, no host double count; pre-storey equals base-only |
-| Story gameplay metadata/budget | Base rooms keep existing budgets/stats (unchanged in D1) | Ordinary role flags, inherited theme/zone/main_tex, secret flags, arc/pressure and `tak4_budget` (D1 metadata; D2 executes placement) |
-| Story links | Base `LEVEL.conns`/`R.conns` ownership unchanged | Normal `R1`/`R2`/`other_room`/`kind` links attached to story `conns`; base host sees incidents via `TAK4_ROOMS.room_links`; unified `all_links`/`story_links`; locked links gated |
-| Gameplay/quest loop | Full parity today; pre-build stays base-only | Story rooms/links participate in post-build reachability/layout/arc/interest/balance reporting; actual entity placement/dressing waits for D2 story-local spots |
+| Story gameplay metadata/budget | Base rooms keep existing budgets/stats/placement; story pass runs after base in isolated RNG streams | Ordinary role flags, inherited theme/zone/main_tex, secret flags, arc/pressure, `tak4_budget` ceilings and `tak4_budget_used` execution counters; story-local spots/dressing/items/monsters/secrets execute through shared normal helpers |
+| Story links | Base `LEVEL.conns`/`R.conns` ownership unchanged | Normal `R1`/`R2`/`other_room`/`kind` links attached to story `conns`; base host sees incidents via `TAK4_ROOMS.room_links`; unified `all_links`/`story_links`; locked links gated; stair/door/bridge links act as normal stair/door/mouth guards for story spots |
+| Gameplay/quest loop | Full parity today; pre-build stays base-only | Story rooms/links participate in post-build reachability/layout/arc/interest/balance reporting and execute normal dressing/items/monsters/encounters/secrets with story-local spots; legacy storey shortcut skipped |
 
 When changing any of these records, update this document,
 `scripts/types_4TAK.lua` and the relevant standalone tests together.

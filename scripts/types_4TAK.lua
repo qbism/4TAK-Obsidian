@@ -184,6 +184,7 @@
 ---@field edges STORY_EDGES
 ---@field exposure? TAK4_EXPOSURE
 ---@field _area_view? AREA Story area view used by shared geometry/material helpers.
+---@field prefab_skin? fun(rctx: STORY_CONTEXT, material?: string, prefix?: string): table Shared story material skin (B2 shell and D2 dressing).
 
 ---@class ROOM
 ---@field id integer
@@ -220,13 +221,15 @@
 ---@field tak4_arc_phase? number Inherited arc phase.
 ---@field tak4_arc_on_path? boolean False for optional story detours.
 ---@field tak4_budget? TAK4_STORY_BUDGET Normal story-room budget metadata (D2 executes).
+---@field tak4_budget_used? TAK4_STORY_BUDGET_USED Execution counters (not reset by metadata refresh).
 ---@field host? ROOM Story room host base room.
 ---@field tower? STOREY_TOWER Story room owning tower.
 ---@field is_story_room? boolean
 ---@field level? integer
 ---@field cells? STOREY_CELL[]
 ---@field cell_count? integer
----@field entities? integer
+---@field entities? integer Actual placed story gameplay entities.
+---@field _tak4_dress_rects? table[] Internal placed story dressing footprints/defs.
 ---@field is_dead? boolean
 ---@field is_hallway? boolean
 ---@field is_outdoor? boolean
@@ -289,6 +292,10 @@
 ---@field tak4_plan? table Base room facility plan (profile/budget/used/remaining).
 ---@field tak4_flow? table Base or copied story flow values.
 ---@field tak4_budget? TAK4_STORY_BUDGET Story-room normal budget unit (D1 metadata; D2 executes).
+---@field tak4_budget_used? TAK4_STORY_BUDGET_USED Execution counters for story placement/dressing.
+---@field story_spot_count? table {items=, monsters=} Story-local generated spot counts.
+---@field openness? number Copied host openness or default 0.5.
+---@field lev_along? number Copied host progression phase or 0.
 
 ---@class TAK4_STORY_BUDGET
 ---@field role string "entry"|"wing"|"annex"|"gallery".
@@ -302,6 +309,13 @@
 ---@field arc_role? string Story encounter arc role.
 ---@field secret_room? boolean Mirrors is_secret.
 ---@field eligible boolean True when the room is eligible for normal budgets.
+
+---@class TAK4_STORY_BUDGET_USED
+---@field items integer Placed story pickup count (including secret slots).
+---@field monsters integer Placed story monster count.
+---@field secrets integer Extra secret-slot pickups placed on explicit secret rooms.
+---@field dressing integer Placed story prefab dressing count.
+---@field decor? integer Optional encounter decor entity count placed by the monster pass.
 
 ---@class STOREY_CELL
 ---@field sx integer
@@ -355,7 +369,13 @@
 ---@field has_open_edges? boolean
 ---@field has_yard_edges? boolean
 ---@field has_sky_edges? boolean
----@field entities? integer
+---@field entities? integer Actual placed story gameplay entities (items/monsters/dressing/decor).
+---@field tak4_budget? TAK4_STORY_BUDGET Normal story-room budget metadata (D1; D2 executes).
+---@field tak4_budget_used? TAK4_STORY_BUDGET_USED Execution counters (not reset by metadata refresh).
+---@field story_spot_count? table {items=, monsters=} Story-local generated spot counts.
+---@field openness? number Copied host openness or default 0.5.
+---@field lev_along? number Copied host progression phase or 0.
+---@field _tak4_dress_rects? table[] Internal placed story dressing footprints/defs.
 
 ---@class STOREY_LINK
 ---@field kind string "stair"|"door"|"bridge"|"crossing"

@@ -43,6 +43,7 @@ doc before editing.
 | `scripts/level.lua` | Level lifecycle, `Level_build_it` stage order, retries, balance report. |
 | `scripts/geometry_4TAK.lua`, `prefab_4TAK.lua`, `prefab.lua` | Brush/geometry helpers and prefab definitions/selection. |
 | `scripts/story_context_4TAK.lua` | Stage B1/B2 story-local renderer/prefab context (`TAK4_STORY_CONTEXT`, `TAK4_ROOMS.render_context`), story chunk/edge population, shared shell wall/trim rendering, exposed-edge window prefabs and 192-wide door arch frames. |
+| `scripts/story_gameplay_4TAK.lua` | Stage D2 story gameplay execution (`TAK4_STORY_GAMEPLAY`): story-local placement spots/guards, small prefab dressing through shared `Fab_pick`/`Fabricate`/story skins, budget bookkeeping and isolated encounter pass. |
 | `games/4TAK/` | Game data: themes/materials, monsters/weapons/pickups, params, levels, prefabs/fabs, showcase. |
 | `source/` | C++ generator/export code (including `4TAK_map.cc`, checker headers). |
 | `tools/4TAKbrush/` | Node map checkers, Lua unit tests, map inspection helpers; durable fixtures live in `tools/4TAKbrush/fixtures/`. |
@@ -77,11 +78,15 @@ streams. Main order in `scripts/level.lua` and `scripts/room.lua`:
    8. render properties/chunks/sky regions/areas (including story chunks
      through `Render_chunk` + story context);
    9. `TAK4_FACILITY.install`, `Seed_validate_z_spans`, triggers and
-      `Render_determine_spots` (populates placement spots).
-5. **encounters** - `Monster_make_battles` (room battles, monster spots).
-6. **pickups** - `Item_add_pickups`.
+      `Render_determine_spots` (populates base placement spots, then
+      `TAK4_STORY_GAMEPLAY` story dressing + story-local spots).
+5. **encounters** - `Monster_make_battles` (base room battles, then story
+   rooms via `TAK4_STORY_GAMEPLAY.run_encounters` in an isolated stream).
+6. **pickups** - `Item_add_pickups` (base rooms, then story rooms in isolated
+   per-class streams with `tak4_budget` caps).
 7. **upper-floor-gameplay** - `Mezzanine_place_gameplay_all` (legacy
-   mezzanine rewards/encounters; story/gallery parity is migrating).
+   non-storey mezzanine rewards/encounters; storey plates are skipped because
+   story rooms execute through the normal pipeline).
 8. `Level_balance_report`, `Level_interest_report`, `TAK4_patch_floors`,
    **navigation** - `NavTAK4_build`, then progression error check/reroll.
 
@@ -130,10 +135,12 @@ before `TAK4_VERTICAL.index` use span lookup/fallback in `vertical_4TAK.lua`.
   `tower`; role flags `story_role`/`room_role` (`entry`/`wing`/`annex`/
   `gallery`), gallery annexes (`annex=true`), inherited theme/zone/quest/
   main_tex/materials (host never mutated), own extent/secret support, arc
-  role/pressure and normal `tak4_budget` ceilings (D1 metadata; D2 executes
-  placement with story-local spots). They share the ROOM_CLASS record
-  shape/metatable but are not in `LEVEL.rooms`; unified gameplay/report/quest
-  loops use `TAK4_ROOMS.each_playable`/`playable_rooms` when storeys exist.
+  role/pressure, normal `tak4_budget` ceilings and `tak4_budget_used`
+  execution counters. Stage D2 executes items/monsters/dressing/secret slots
+  with story-local spots; `R.entities` counts placed story gameplay entities.
+  They share the ROOM_CLASS record shape/metatable but are not in
+  `LEVEL.rooms`; unified gameplay/report/quest loops use
+  `TAK4_ROOMS.each_playable`/`playable_rooms` when storeys exist.
 - **LEVEL.storeys** - `rooms` (deprecated upper-only compatibility view),
   `links` (stair, door, bridge, crossing) and `towers`. Link records keep
   existing fields and gain normal connection semantics (`R1`/`R2`,
@@ -150,13 +157,15 @@ before `TAK4_VERTICAL.index` use span lookup/fallback in `vertical_4TAK.lua`.
   and `Render_chunk` consumes story chunks through shared
   `TAK4_GEOMETRY.slab`/`build_walls` plus exposed-edge window prefabs and
   192-wide door arch frames via shared `Fab_pick`/`Fabricate` (stage B2).
-  Base rooms keep their existing window/prefab path and RNG stream. Story
-  prefab parity is architectural only. Stage D1 landed the story-room
-  gameplay/quest graph foundation (unified playable iteration, ordinary
-  story metadata/roles/secrets, `tak4_budget` ceilings, normal link semantics
-  and report integration); stage D2 still executes actual items/monsters/
-  encounters/secrets/prefab dressing with story-local spots, and below-ground
-  stories (stage C) remain deferred.
+  Base rooms keep their existing window/prefab path and RNG stream. Stage D1
+  landed the story-room gameplay/quest graph foundation (unified playable
+  iteration, ordinary story metadata/roles/secrets, `tak4_budget` ceilings,
+  normal link semantics and report integration). Stage D2 landed
+  story-local spots and actual items/monsters/encounters/prefab dressing/
+  explicit secret slots through shared normal helpers (`TAK4_STORY_GAMEPLAY`
+  in `scripts/story_gameplay_4TAK.lua`) and skips legacy storey plates;
+  below-ground stories (stage C), story floor/ceiling content prefabs/trim,
+  door leaves and automatic hidden-secret access remain deferred.
 - **TAK4_FACILITY** - room profiles/fixtures/movers/routes; recorded fixtures
   and movers include `z1..z2` bounds plus XY extents.
 - **TAK4_ROOMS** (in `vertical_4TAK.lua`) - canonical story collection sync
@@ -194,7 +203,7 @@ Ownership rules:
 | Facility profiles, fixtures, routes, machinery | `scripts/facility_4TAK.lua`, `scripts/machinery_4TAK.lua` |
 | Walls/floors/ceilings/streets/lighting render | `scripts/render.lua`, `scripts/geometry_4TAK.lua` |
 | Themes/materials/prefabs | `games/4TAK/themes.lua`, `materials.lua`, `games/4TAK/fabs/`, `scripts/prefab*.lua` |
-| Monsters/items/encounter arc | `scripts/monster.lua`, `scripts/item.lua`, `scripts/arc_4TAK.lua`, `games/4TAK/{monsters,pickups,weapons}.lua` |
+| Monsters/items/encounter arc | `scripts/monster.lua`, `scripts/item.lua`, `scripts/arc_4TAK.lua`, `games/4TAK/{monsters,pickups,weapons}.lua`; story execution/spots/dressing in `scripts/story_gameplay_4TAK.lua` |
 | Quests/reachability/layout metrics | `scripts/quest.lua` |
 | Validation/checkers | `tools/4TAKbrush/*.js`, `source/4TAK_checks.h`, `scripts/nav_4TAK.lua` |
 | Exporter/map geometry | `source/4TAK_map.cc`, `source/4TAK_checks.h` |

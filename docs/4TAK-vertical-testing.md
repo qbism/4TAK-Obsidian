@@ -41,7 +41,7 @@ lua tools/4TAKbrush/test_story_gameplay.lua
 | `test_bridges.lua` | Tower bridge planning on both axes, equal-level and stair-bridge rises (16/128/192), gallery-edge expanded bounds, and rejection of locked/blocked/overlapping/obstructed/low spans. |
 | `test_city.lua` | City structural wall texture (`e3u1/window4_1`) face-content override for solid brushes only. |
 | `test_story_context.lua` | Stages B1/B2/D1 integration: base-adapter vs story context lookup with global `SEEDS=nil` (including signed negative `story_index`/explicit datum), `story_chunks`/`story_edges` population from cells/walls/openings/doors/stair cuts, per-cell exposure metadata (`exposure.cell_dirs`) + window eligibility, `TAK4_STOREYS.build` structural slots/shell cells without direct shell emission and normal story links/metadata without base-host conn mutation, shared story render consumption, and B2 prefab parity: exposed story boundary windows only (never sealed/dividers/excluded openings or stair cuts), theme/material `Fab_pick`/`Fabricate` skins through the shared pipeline, wall cuts/lintels, non-blocking 192-wide arch frames without mutating door links, no global `SEEDS/SEED_W/SEED_H` reads, and base rooms unaffected. |
-| `test_story_gameplay.lua` | Stage D1: unified playable iteration (base+story, no duplicates/host double count, pre-storey base-only), story metadata/role flags/inherited env-theme-zone-main_tex/secret support, per-role budgets per entry/wing/annex-gallery, normal link semantics (`R1`/`R2`, `other_room`, kinds, stair/door/bridge/crossing, base↔story view) with locked/disabled/unlocked reachability, base room graph unchanged, pre-storey quest helper compatibility, post-build quest reachability/layout metrics with story links, and distinct story counts in interest/quality/balance reports. |
+| `test_story_gameplay.lua` | Stage D1: unified playable iteration (base+story, no duplicates/host double count, pre-storey base-only), story metadata/role flags/inherited env-theme-zone-main_tex/secret support, per-role budgets per entry/wing/annex-gallery, normal link semantics (`R1`/`R2`, `other_room`, kinds, stair/door/bridge/crossing, base↔story view) with locked/disabled/unlocked reachability, base room graph unchanged, pre-storey quest helper compatibility, post-build quest reachability/layout metrics with story links, and distinct story counts in interest/quality/balance reports. Stage D2: story-local spot guards/reservations (stair/door mouths, dressing, reserved spans), isolated deterministic spot/dressing/encounter streams, geometric fallback and engine `gui.spots_*` path with story cell polygons/floor Z, prefab dressing via shared `Fab_pick`/`Fabricate`/story material skin within budget and non-overlapping/guard-free/idempotent, entry/important spots, exact item/monster/dressing budget execution bookkeeping (`tak4_budget_used`/`entities`/`summarize`/`Level_balance_report` placed fields), explicit secret-slot targets without host mutation, normal encounter helper dispatch once per story room, and legacy `Mezzanine_place_gameplay_all` skipping storey plates while retaining non-storey mezzanine occupants behavior. |
 
 These tests stub `gui`/`GAME` and use synthetic seeds; they do not run a real
 generation or emit geometry.
@@ -141,7 +141,7 @@ fixture to its `scripts/mezzanine.lua`, and delete the copy afterwards.
 | Base `Deanship` normal settings | Base/vertical smoke and regression run. | 0 errors; normally a tower/gallery (e.g. ROOM_40 annex `STOREY_ROOM_15`), an upstairs key, and a crossing; validate with the flags matching the final log. |
 | Industrial `Deanship` | Verify themed generation and navigation after vertical changes. | 0 errors; optional `check_balance.js`/storey checks as applicable. |
 | City theme sweep | Forced City theme in scratch runner (not stock config); checks structural sealing, terrain navigation, upper nodes and keys. | See results doc; `check_storeys.js`, `check_balance.js` and `mixed.js` as relevant. |
-| `test_vertical.lua`, `test_bridges.lua`, `test_city.lua`, `test_story_context.lua`, `test_story_gameplay.lua` | Fast no-engine regressions; run on every ownership/planner/renderer-context/gameplay-graph/brush change. | Prints its pass line and exits 0. |
+| `test_vertical.lua`, `test_bridges.lua`, `test_city.lua`, `test_story_context.lua`, `test_story_gameplay.lua` | Fast no-engine regressions; run on every ownership/planner/renderer-context/gameplay-graph/placement-dressing/brush change. | Prints its pass line and exits 0. |
 
 ## 3. Export and log checkers
 
@@ -204,8 +204,14 @@ Generation logs use stable prefixes. Grep the portion after the last
 - `4TAK crossing:` elevated room crossing rooms, location, direction and
   floors.
 - `4TAK upstairs key:` relocated key entity, target storey and XYZ.
+- `4TAK story spots:` per-run story-local spot counts
+  (`rooms=... item_spots=... mon_spots=... big_spots=... entry_spots=...
+  important_spots=...`) and `4TAK story gameplay:` budget execution summary
+  (`items=placed/budget monsters=... secrets=... dressing=... entities=...`);
+  `Balance: story ... placed_items=... placed_monsters=... placed_secrets=...
+  placed_dressing=...` mirrors the balance fields.
 - `NAV: <STOREY_ROOM_N> reachable ... direct, ... final, entities=N` per-storey
-  reachability.
+  reachability (entities now counts actual story gameplay entities).
 - `NAV: tower bridge withheld=... exit_reachable=...` withheld-key flood.
 - `4TAK CHECK:` final summary/errors, `NAV REACHABILITY:` exit summary and
   `navdiag`/`skydiag` diagnostics.

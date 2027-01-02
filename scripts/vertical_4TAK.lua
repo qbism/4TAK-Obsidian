@@ -880,6 +880,16 @@ function TAK4_ROOMS.prepare_story_room(LEVEL, R, opts)
     if A then R.host_area = A end
   end
 
+  if R.openness == nil then
+    R.openness = (host and host.openness) or 0.5
+  end
+  if R.lev_along == nil then
+    R.lev_along = (host and host.lev_along) or 0
+  end
+  if type(R.tak4_budget_used) ~= "table" then
+    R.tak4_budget_used = { items = 0, monsters = 0, secrets = 0, dressing = 0 }
+  end
+
   local cells = #(R.cells or {})
   R.cell_count = cells
   R.svolume = cells

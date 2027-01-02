@@ -20,6 +20,7 @@
 //------------------------------------------------------------------------
 
 #include <vector>
+#include <cstring>
 
 #include "lib_util.h"
 #include "main.h"

@@ -25,6 +25,7 @@
 
 #include <bitset>
 #include <string>
+#include <cstring>
 
 #include "bsp.h"
 #include "lib_util.h"

@@ -22,6 +22,7 @@
 #include "lib_wad.h"
 
 #include <list>
+#include <cstring>
 
 #include "lib_util.h"
 #include "main.h"

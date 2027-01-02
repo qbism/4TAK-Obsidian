@@ -20,6 +20,7 @@
 //------------------------------------------------------------------------
 
 #include <format>
+#include <cstring>
 
 #include "lib_util.h"
 #include "m_trans.h"

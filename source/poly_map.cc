@@ -17,6 +17,8 @@
 //------------------------------------------------------------------------
 
 #include "lib_parse.h"
+#include <cstdlib>
+#include <cstring>
 #include "main.h"
 #include "poly_map.h"
 #include "poly_util.h"

@@ -3,6 +3,7 @@
 
 #include <FL/Fl.H>
 #include <FL/fl_draw.H>
+#include <cstring>
 
 #include "main.h"
 

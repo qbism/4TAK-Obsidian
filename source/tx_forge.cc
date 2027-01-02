@@ -33,6 +33,7 @@
 /* Ripped apart to use in OBLIGE by Andrew Apted, October 2008 */
 
 #include "tx_forge.h"
+#include <cstring>
 
 #include "lib_util.h"
 #include "main.h"

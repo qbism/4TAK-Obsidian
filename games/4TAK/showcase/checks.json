@@ -1,0 +1,368 @@
+{
+  "summary": {
+    "selectableManifestDefinitions": 336,
+    "uniqueGeometryGroups": 245,
+    "redundantAliasBaysSuppressed": 92,
+    "numberedBays": 253,
+    "prefabBays": 244,
+    "keyedDoors": 3,
+    "pickupGroups": 6,
+    "catalogRows": 255,
+    "uniqueSourceMaps": 262,
+    "duplicateSourceGroups": 6,
+    "pickupClasses": [
+      "ammo_bullets",
+      "ammo_cells",
+      "ammo_grenades",
+      "ammo_rockets",
+      "ammo_shells",
+      "ammo_slugs",
+      "item_adrenaline",
+      "item_armor_body",
+      "item_armor_combat",
+      "item_armor_jacket",
+      "item_armor_shard",
+      "item_breather",
+      "item_enviro",
+      "item_health",
+      "item_health_large",
+      "item_health_mega",
+      "item_health_small",
+      "item_invulnerability",
+      "item_ir_goggles",
+      "item_pack",
+      "item_power_screen",
+      "item_power_shield",
+      "item_quad",
+      "weapon_bfg",
+      "weapon_chaingun",
+      "weapon_grenadelauncher",
+      "weapon_hyperblaster",
+      "weapon_machinegun",
+      "weapon_railgun",
+      "weapon_rocketlauncher",
+      "weapon_shotgun",
+      "weapon_supershotgun"
+    ],
+    "coveredSourceEntityClasses": [
+      "func_areaportal",
+      "func_button",
+      "func_door",
+      "func_door_rotating",
+      "func_plat",
+      "func_rotating",
+      "func_train",
+      "info_player_coop",
+      "info_player_start",
+      "light",
+      "misc_teleporter",
+      "misc_teleporter_dest",
+      "monster_soldier",
+      "obsidian_spot",
+      "path_corner",
+      "target_changelevel",
+      "trigger_elevator",
+      "trigger_hurt",
+      "trigger_once",
+      "trigger_teleport"
+    ],
+    "stairShapes": [
+      "I",
+      "L",
+      "U"
+    ]
+  },
+  "keyedDoors": [
+    {
+      "color": "Red",
+      "keyClass": "key_red_key",
+      "gate": "tak4_gate_gallery_red",
+      "check": "tak4_gate_gallery_red_check"
+    },
+    {
+      "color": "Blue",
+      "keyClass": "key_blue_key",
+      "gate": "tak4_gate_gallery_blue",
+      "check": "tak4_gate_gallery_blue_check"
+    },
+    {
+      "color": "Yellow",
+      "keyClass": "key_yellow_key",
+      "gate": "tak4_gate_gallery_yellow",
+      "check": "tak4_gate_gallery_yellow_check"
+    }
+  ],
+  "pickups": {
+    "ammo_bullets": 1,
+    "ammo_cells": 1,
+    "ammo_grenades": 1,
+    "ammo_rockets": 1,
+    "ammo_shells": 1,
+    "ammo_slugs": 1,
+    "item_adrenaline": 1,
+    "item_armor_body": 1,
+    "item_armor_combat": 1,
+    "item_armor_jacket": 1,
+    "item_armor_shard": 1,
+    "item_breather": 1,
+    "item_enviro": 1,
+    "item_health": 1,
+    "item_health_large": 1,
+    "item_health_mega": 1,
+    "item_health_small": 1,
+    "item_invulnerability": 1,
+    "item_ir_goggles": 1,
+    "item_pack": 1,
+    "item_power_screen": 1,
+    "item_power_shield": 1,
+    "item_quad": 1,
+    "weapon_bfg": 1,
+    "weapon_chaingun": 1,
+    "weapon_grenadelauncher": 1,
+    "weapon_hyperblaster": 1,
+    "weapon_machinegun": 1,
+    "weapon_railgun": 1,
+    "weapon_rocketlauncher": 1,
+    "weapon_shotgun": 1,
+    "weapon_supershotgun": 1
+  },
+  "tower": {
+    "origin": [
+      5184,
+      7552
+    ],
+    "floors": [
+      0,
+      128,
+      256,
+      384
+    ],
+    "elevator": {
+      "targetname": "tower_elev",
+      "control": "tower_elev_control",
+      "stops": [
+        "tower_elev_0",
+        "tower_elev_1",
+        "tower_elev_2",
+        "tower_elev_3"
+      ]
+    },
+    "platform": {
+      "top": 256,
+      "bottom": 128,
+      "height": 112
+    },
+    "stairRoutes": [
+      {
+        "name": "straight",
+        "floors": "1->2",
+        "waypoints": [
+          [
+            4984,
+            7616,
+            0
+          ],
+          [
+            5216,
+            7616,
+            128
+          ],
+          [
+            5280,
+            7616,
+            128
+          ]
+        ]
+      },
+      {
+        "name": "curve",
+        "floors": "1->2",
+        "waypoints": [
+          [
+            4780,
+            8178,
+            0
+          ],
+          [
+            4968,
+            8147,
+            64
+          ],
+          [
+            4996,
+            8162,
+            80
+          ],
+          [
+            5232,
+            8132,
+            128
+          ]
+        ]
+      },
+      {
+        "name": "spiral",
+        "floors": "2->3",
+        "waypoints": [
+          [
+            5204,
+            7790,
+            128
+          ],
+          [
+            5160,
+            7788,
+            144
+          ],
+          [
+            5130,
+            7836,
+            160
+          ],
+          [
+            5076,
+            7848,
+            176
+          ],
+          [
+            5028,
+            7818,
+            192
+          ],
+          [
+            5016,
+            7764,
+            208
+          ],
+          [
+            5046,
+            7716,
+            224
+          ],
+          [
+            5100,
+            7704,
+            240
+          ],
+          [
+            5148,
+            7734,
+            256
+          ],
+          [
+            5162,
+            7758,
+            256
+          ],
+          [
+            5204,
+            7758,
+            256
+          ]
+        ]
+      },
+      {
+        "name": "L",
+        "floors": "2->3",
+        "waypoints": [
+          [
+            5464,
+            7460,
+            128
+          ],
+          [
+            5564,
+            7460,
+            192
+          ],
+          [
+            5604,
+            7512,
+            240
+          ],
+          [
+            5604,
+            7584,
+            256
+          ]
+        ]
+      },
+      {
+        "name": "U",
+        "floors": "3->4",
+        "waypoints": [
+          [
+            5204,
+            8036,
+            256
+          ],
+          [
+            5084,
+            8030,
+            320
+          ],
+          [
+            5088,
+            8100,
+            336
+          ],
+          [
+            5144,
+            8100,
+            368
+          ],
+          [
+            5176,
+            8100,
+            384
+          ],
+          [
+            5216,
+            8100,
+            384
+          ]
+        ]
+      }
+    ]
+  },
+  "teleporter": {
+    "a": {
+      "pad": [
+        8184,
+        7808,
+        24
+      ],
+      "target": "gallery_teleport_ab",
+      "arrival": [
+        8280,
+        7808,
+        24
+      ],
+      "arrivalTarget": "gallery_teleport_ba"
+    },
+    "b": {
+      "pad": [
+        8952,
+        7808,
+        24
+      ],
+      "target": "gallery_teleport_ba",
+      "arrival": [
+        8856,
+        7808,
+        24
+      ],
+      "arrivalTarget": "gallery_teleport_ab"
+    }
+  },
+  "areaportalCell": {
+    "origin": [
+      7232,
+      7808
+    ],
+    "size": [
+      128,
+      128
+    ]
+  }
+}

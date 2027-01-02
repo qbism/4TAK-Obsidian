@@ -37,6 +37,8 @@
 
 #include <algorithm>
 #include <format>
+#include <cstdlib>
+#include <cstring>
 
 #include "lib_util.h"
 #include "main.h"

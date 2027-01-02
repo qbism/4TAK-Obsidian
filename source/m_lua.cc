@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <format>
+#include <cstring>
 
 #include "ff_main.h"
 #include "lib_midi.h"

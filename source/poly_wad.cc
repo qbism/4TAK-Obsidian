@@ -17,6 +17,7 @@
 //------------------------------------------------------------------------
 
 #include "lib_util.h"
+#include <cstring>
 #include "poly.h"
 #include "poly_wad.h"
 #include "poly_util.h"

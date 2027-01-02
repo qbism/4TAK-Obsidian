@@ -36,6 +36,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
+#include <cstring>
 
 #include "main.h"
 #include "sys_assert.h"

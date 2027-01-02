@@ -30,6 +30,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <cstring>
 
 #include "lib_util.h"
 #include "m_lua.h"

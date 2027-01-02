@@ -22,6 +22,8 @@
 #include <math.h>
 
 #include <algorithm>
+#include <cstdlib>
+#include <cstring>
 
 #include "bsp_local.h"
 #include "bsp_wad.h"

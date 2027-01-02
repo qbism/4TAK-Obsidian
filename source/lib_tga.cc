@@ -25,6 +25,7 @@
 //------------------------------------------------------------------------
 
 #include "lib_tga.h"
+#include <cstring>
 
 #include "m_addons.h"
 #include "main.h"

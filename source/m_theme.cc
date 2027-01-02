@@ -24,6 +24,7 @@
 #include <FL/Fl_Simple_Counter.H>
 
 #include <algorithm>
+#include <cstring>
 
 #include "lib_argv.h"
 #include "lib_util.h"

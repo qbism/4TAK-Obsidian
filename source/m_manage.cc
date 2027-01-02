@@ -22,6 +22,8 @@
 #include <FL/Fl_Native_File_Chooser.H>
 
 #include <format>
+#include <cstdlib>
+#include <cstring>
 
 #include "lib_util.h"
 #include "m_cookie.h"

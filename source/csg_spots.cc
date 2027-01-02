@@ -25,6 +25,7 @@
 #include "minilua.h"
 #include "sys_assert.h"
 #include "sys_macro.h"
+#include <cstring>
 
 constexpr uint8_t GRID_SIZE = 20;
 

@@ -23,6 +23,7 @@
 
 #include <stdarg.h>
 #include <time.h>
+#include <cstdlib>
 
 #include "lib_util.h"
 #include "main.h"

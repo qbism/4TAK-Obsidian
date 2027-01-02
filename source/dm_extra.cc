@@ -21,6 +21,8 @@
 
 #include <algorithm>
 #include <iterator>
+#include <cstdlib>
+#include <cstring>
 
 #include "csg_main.h"
 #include "g_doom.h"

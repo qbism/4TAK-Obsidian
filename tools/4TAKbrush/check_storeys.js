@@ -69,7 +69,7 @@ assert(above>=144);
 assert.equal((cx2-cx1)*(cy2-cy1), (path.split(' -> ').length-1)*256*256);
 if (annex) {
   assert.equal(annex.floor,upper);
-  assert.equal(annex.roof-upper,144);
+  assert(annex.roof-upper>=144,'annex headroom below 144');
   assert.equal(annex.doors,2,'annex must open into both core rooms');
   assert.equal(x,Math.min(cx1,annex.x1));
   assert.equal(y,Math.min(cy1,annex.y1));

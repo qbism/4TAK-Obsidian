@@ -336,6 +336,66 @@ function ArcTAK4_classify(LEVEL)
     path = n,
     teaching = ArcTAK4_teaching_monster(LEVEL),
   }
+
+  ArcTAK4_sync_story_rooms(LEVEL)
+end
+
+
+-- Give every upper story/gallery room its own arc metadata and pacing:
+-- story rooms inherit the host's arc role/phase as an optional vertical
+-- detour (off the base critical path) and receive their own pressure/budget
+-- fields. No base rooms are changed and no entities are placed yet (D2).
+function ArcTAK4_sync_story_rooms(LEVEL)
+  if not ArcTAK4_is_active() then return end
+  local list = (TAK4_ROOMS and TAK4_ROOMS.upper_story_rooms and
+    TAK4_ROOMS.upper_story_rooms(LEVEL)) or {}
+  local counts = {}
+  local valid_role = {}
+  for _,role in ipairs(ARC_Q2.roles) do valid_role[role] = true end
+  valid_role.build = true
+
+  for _,R in ipairs(list) do
+    if TAK4_ROOMS.prepare_story_room then
+      TAK4_ROOMS.prepare_story_room(LEVEL, R)
+    end
+    local host = R.host
+    local role = R.tak4_arc_role or (host and host.tak4_arc_role) or "build"
+    if not valid_role[role] then role = "build" end
+    R.tak4_arc_role = role
+    if host and host.tak4_arc_phase ~= nil then
+      R.tak4_arc_phase = host.tak4_arc_phase
+    end
+    R.tak4_arc_on_path = false
+
+    if ArcTAK4_budget_enabled() then
+      local want = ARC_Q2.pressure[role]
+      if want and not R.is_secret then
+        if R.pressure ~= want then
+          R.pressure_history =
+            (R.pressure_history or "") .. "->ARC:story:" .. role .. ":" .. want
+          if type(R.set_pressure) == "function" then
+            R:set_pressure(want)
+          else
+            R.pressure = want
+          end
+        end
+      end
+    end
+    if R.pressure == nil then
+      R.pressure = (host and host.pressure) or "medium"
+    end
+    if type(R.tak4_budget) == "table" then
+      R.tak4_budget.arc_role = R.tak4_arc_role
+      R.tak4_budget.pressure = R.pressure
+      R.tak4_budget.is_secret = R.is_secret == true
+    end
+    counts[role] = (counts[role] or 0) + 1
+  end
+
+  if LEVEL.tak4_arc then
+    LEVEL.tak4_arc.story_rooms = #list
+    LEVEL.tak4_arc.story_roles = counts
+  end
 end
 
 
@@ -421,6 +481,27 @@ function ArcTAK4_dump(LEVEL)
     end
   end
 
+  local story_count, story_roles = 0, {}
+  if TAK4_ROOMS and TAK4_ROOMS.upper_story_rooms then
+    for _,R in ipairs(TAK4_ROOMS.upper_story_rooms(LEVEL)) do
+      story_count = story_count + 1
+      local role = R.tak4_arc_role or "build"
+      story_roles[role] = (story_roles[role] or 0) + 1
+    end
+  end
+  if story_count > 0 then
+    local parts = {}
+    for _,role in ipairs(ARC_Q2.roles) do
+      local count = story_roles[role] or 0
+      if count > 0 then parts[#parts + 1] = role .. ":" .. count end
+    end
+    if (story_roles.build or 0) > 0 then
+      parts[#parts + 1] = "build:" .. story_roles.build
+    end
+    gui.printf("ARC:   story rooms %d (off base path; roles %s)\n",
+      story_count, table.concat(parts, ", "))
+  end
+
   if arc.teaching and ArcTAK4_budget_enabled() then
     gui.printf("ARC:   intro teaches: %s\n", arc.teaching)
   end
@@ -435,7 +516,9 @@ end
 function ArcTAK4_apply_pacing(LEVEL)
   if not ArcTAK4_budget_enabled() then return end
 
-  for _,R in pairs(LEVEL.rooms) do
+  local rooms = (TAK4_ROOMS and TAK4_ROOMS.playable_rooms and
+    TAK4_ROOMS.playable_rooms(LEVEL)) or LEVEL.rooms
+  for _,R in pairs(rooms) do
     local role = R.tak4_arc_role
     local want = role and ARC_Q2.pressure[role]
 
@@ -446,7 +529,11 @@ function ArcTAK4_apply_pacing(LEVEL)
       if R.pressure ~= want then
         R.pressure_history =
           (R.pressure_history or "") .. "->ARC:" .. role .. ":" .. want
-        R:set_pressure(want)
+        if type(R.set_pressure) == "function" then
+          R:set_pressure(want)
+        else
+          R.pressure = want
+        end
       end
     end
   end
@@ -579,8 +666,10 @@ function ArcTAK4_quality(LEVEL, nav)
     - 0.15*nav.repairs - 0.3*nav.issues))
   local spaces = points(20*(0.4*I.vert + 0.35*I.variety + 0.25*I.landmark))
   local loops = 0
-  for _,R in ipairs(LEVEL.rooms) do
-    if #R.conns >= 3 then loops = loops+1 end
+  local playable = (TAK4_ROOMS and TAK4_ROOMS.playable_rooms and
+    TAK4_ROOMS.playable_rooms(LEVEL)) or LEVEL.rooms
+  for _,R in ipairs(playable) do
+    if #(R.conns or {}) >= 3 then loops = loops+1 end
   end
   local explore = points(15*(0.4*I.secrets + 0.3*unit(loops/2) +
     0.3*unit(#(LEVEL.mezzanines or {})/3 + (LEVEL.freight and 0.34 or 0))))
@@ -606,6 +695,21 @@ function Level_interest_report(LEVEL)
 
   local function num(t)
     return (t and #t) or 0
+  end
+
+  if ArcTAK4_sync_story_rooms then ArcTAK4_sync_story_rooms(LEVEL) end
+  local playable = (TAK4_ROOMS and TAK4_ROOMS.playable_rooms and
+    TAK4_ROOMS.playable_rooms(LEVEL)) or LEVEL.rooms
+  local story_list = (TAK4_ROOMS and TAK4_ROOMS.upper_story_rooms and
+    TAK4_ROOMS.upper_story_rooms(LEVEL)) or {}
+  local story_links = (TAK4_ROOMS and TAK4_ROOMS.story_links and
+    TAK4_ROOMS.story_links(LEVEL)) or {}
+  local story_room_count = #story_list
+  local story_link_count = #story_links
+  local story_link_kinds = { stair = 0, door = 0, bridge = 0, crossing = 0 }
+  for _,L in ipairs(story_links) do
+    local k = L.kind or "other"
+    story_link_kinds[k] = (story_link_kinds[k] or 0) + 1
   end
 
   -- ---- verticality ------------------------------------------------
@@ -640,16 +744,19 @@ function Level_interest_report(LEVEL)
   local floor_range = 0
   if max_h > min_h then floor_range = max_h - min_h end
 
-  local vert = 0.40 * clamp01(mezz_count / 2)
-             + 0.30 * clamp01(multi_rooms / 4)
-             + 0.20 * clamp01(floor_range / 384)
-             + 0.10 * clamp01(stair_total / 16)
+  local base_vert = 0.40 * clamp01(mezz_count / 2)
+                  + 0.30 * clamp01(multi_rooms / 4)
+                  + 0.20 * clamp01(floor_range / 384)
+                  + 0.10 * clamp01(stair_total / 16)
+  local story_term = clamp01(story_room_count / 4)
+  local vert = story_room_count > 0
+    and (base_vert * 0.85 + 0.15 * story_term) or base_vert
 
   -- ---- room variety -----------------------------------------------
 
   local envs, sizes, themes = {}, {}, {}
 
-  for _,R in pairs(LEVEL.rooms) do
+  for _,R in pairs(playable) do
     if not R.is_hallway then
       envs[R:get_env()] = true
     end
@@ -673,14 +780,14 @@ function Level_interest_report(LEVEL)
 
   local roles = {}
 
-  for _,R in pairs(LEVEL.rooms) do
+  for _,R in pairs(playable) do
     if R.tak4_arc_role then roles[R.tak4_arc_role] = true end
   end
 
   local species = table.size(LEVEL.mon_stats or {})
 
   local bosses = 0
-  for _,R in pairs(LEVEL.rooms) do
+  for _,R in pairs(playable) do
     if R.boss_fight then bosses = bosses + 1 end
   end
 
@@ -691,9 +798,13 @@ function Level_interest_report(LEVEL)
   -- ---- secrets -----------------------------------------------------
 
   local secrets = 0
+  local story_secrets = 0
 
-  for _,R in pairs(LEVEL.rooms) do
-    if R.is_secret then secrets = secrets + 1 end
+  for _,R in pairs(playable) do
+    if R.is_secret then
+      secrets = secrets + 1
+      if R.is_story_room then story_secrets = story_secrets + 1 end
+    end
   end
 
   local secret_score = clamp01(secrets / 3)
@@ -705,7 +816,7 @@ function Level_interest_report(LEVEL)
 
   local marks = 0
 
-  for _,R in pairs(LEVEL.rooms) do
+  for _,R in pairs(playable) do
     if R.boss_fight then marks = marks + 2 end
     if R.secondary_important then marks = marks + 2 end
     if num(R.important_spots) > 0 then marks = marks + 1 end
@@ -723,7 +834,7 @@ function Level_interest_report(LEVEL)
   local goals, locks, switches = 0, 0, 0
   local keys = {}
 
-  for _,R in pairs(LEVEL.rooms) do
+  for _,R in pairs(playable) do
     for _,G in ipairs(R.goals or {}) do
       goals = goals + 1
 
@@ -732,8 +843,14 @@ function Level_interest_report(LEVEL)
     end
   end
 
-  for _,C in pairs(LEVEL.conns) do
-    if C.lock then locks = locks + 1 end
+  local all_links = (TAK4_ROOMS and TAK4_ROOMS.all_links and
+    TAK4_ROOMS.all_links(LEVEL)) or LEVEL.conns or {}
+  for _,C in pairs(all_links) do
+    local locked = C.lock ~= nil and C.lock ~= false
+    if not locked and TAK4_ROOMS and TAK4_ROOMS.link_locked then
+      locked = TAK4_ROOMS.link_locked(C)
+    end
+    if locked then locks = locks + 1 end
   end
 
   local goal_score = clamp01(
@@ -767,6 +884,10 @@ function Level_interest_report(LEVEL)
     secrets  = secret_score,
     landmark = landmark,
     goals    = goal_score,
+    story_rooms = story_room_count,
+    story_links = story_link_count,
+    story_secrets = story_secrets,
+    story_link_kinds = story_link_kinds,
   }
 
   gui.printf("\n--==| Map Interest |==--\n")
@@ -774,6 +895,12 @@ function Level_interest_report(LEVEL)
 
   gui.printf("   verticality    %4.1f / 20   mezzanines:%d  multi-level rooms:%d  floor range:%d  stairs:%d\n",
     vert * 20, mezz_count, multi_rooms, floor_range, stair_total)
+  if story_room_count > 0 then
+    gui.printf("   story rooms    %d distinct   links: stair:%d door:%d bridge:%d crossing:%d  story secrets:%d\n",
+      story_room_count, story_link_kinds.stair or 0,
+      story_link_kinds.door or 0, story_link_kinds.bridge or 0,
+      story_link_kinds.crossing or 0, story_secrets)
+  end
   gui.printf("   room variety   %4.1f / 15   env types:%d  sizes:%d  themes:%d\n",
     variety * 15, table.size(envs), table.size(sizes), table.size(themes))
   gui.printf("   monster arc    %4.1f / 20   roles:%d  species:%d  bosses:%d\n",

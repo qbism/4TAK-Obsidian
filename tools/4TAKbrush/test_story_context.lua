@@ -385,6 +385,40 @@ do
     assert(host.story_chunks and next(host.story_chunks.floor) == nil,
       "base room story containers stay empty")
 
+    -- Stage D1: V.build publishes normal link records (R1/R2,
+    -- other_room) into story conns and prepares ordinary story metadata
+    -- without rewriting the base host graph.
+    assert(plate.connector.R1 == host and plate.connector.R2 == entry
+      and plate.connector.from == host and plate.connector.to == entry)
+    assert(plate.connector:other_room(entry) == host
+      and plate.connector:other_room(host) == entry)
+    assert(plate.door.R1 == entry and plate.door.R2 == wing
+      and plate.door:other_room(entry) == wing)
+    assert(host.conns == nil or #host.conns == 0,
+      "base host conns are not rewritten by story stairs")
+    assert(host.story_role == nil and host.tak4_budget == nil
+      and host.cell_count == nil and host.cells == nil)
+    local entry_has_stair, entry_has_door = false, false
+    for _,C in ipairs(entry.conns) do
+      if C == plate.connector then entry_has_stair = true end
+      if C == plate.door then entry_has_door = true end
+    end
+    assert(entry_has_stair and entry_has_door)
+    local wing_has_door = false
+    for _,C in ipairs(wing.conns) do
+      if C == plate.door then wing_has_door = true end
+    end
+    assert(wing_has_door)
+    assert(entry.is_entry and entry.story_role == "entry"
+      and wing.is_wing and wing.story_role == "wing")
+    assert(entry.cell_count == 4 and entry.svolume == 4)
+    assert(entry.tak4_budget and entry.tak4_budget.items >= 1
+      and wing.tak4_budget and wing.tak4_budget.monsters >= 1)
+    assert(entry.theme == host.theme and entry.main_tex == host.main_tex)
+    assert(TAK4_ROOMS.room_links(level, host)[1] == plate.connector,
+      "base host sees the stair through the unified room-link view")
+    assert(#TAK4_ROOMS.all_links(level) == 2)
+
     -- Shared story renderer emits the plate slab + wall shell exactly once.
     local rendered = { slabs = {}, walls = {} }
     TAK4_GEOMETRY = {

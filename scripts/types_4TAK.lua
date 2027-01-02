@@ -199,7 +199,34 @@
 ---@field story_materials? table {wall,floor,ceil} materials captured by the storey builder.
 ---@field story_shell? STORY_SHELL Entry-room structural shell emitted once by shared story renderer.
 ---@field story_roof_slot? STORY_SLOT Annex roof/cap structural slot.
----@field host_area? AREA Host base area (story rooms).
+---@field host_area? AREA Shared host base area reference (story rooms, not owned).
+---@field story_role? string "entry"|"wing"|"annex"|"gallery".
+---@field room_role? string Alias of story_role.
+---@field is_entry? boolean
+---@field is_wing? boolean
+---@field is_annex? boolean
+---@field is_gallery? boolean
+---@field is_secret? boolean Story rooms support secrets; host untouched.
+---@field secret? boolean Mirror of is_secret for story rooms.
+---@field zone? table Inherited reference only (not inserted into zone.rooms).
+---@field quest? table Inherited reference only (not inserted into quest.rooms).
+---@field theme? table Inherited reference/value only.
+---@field main_tex? string Inherited/story material value.
+---@field floor_mat? string Inherited/story material value.
+---@field ceil_mat? string Inherited/story material value.
+---@field light_level? string Inherited value.
+---@field pressure? string "low"|"medium"|"high"|"none".
+---@field tak4_arc_role? string Inherited/derived encounter arc role.
+---@field tak4_arc_phase? number Inherited arc phase.
+---@field tak4_arc_on_path? boolean False for optional story detours.
+---@field tak4_budget? TAK4_STORY_BUDGET Normal story-room budget metadata (D2 executes).
+---@field host? ROOM Story room host base room.
+---@field tower? STOREY_TOWER Story room owning tower.
+---@field is_story_room? boolean
+---@field level? integer
+---@field cells? STOREY_CELL[]
+---@field cell_count? integer
+---@field entities? integer
 ---@field is_dead? boolean
 ---@field is_hallway? boolean
 ---@field is_outdoor? boolean
@@ -259,8 +286,22 @@
 ---@field grow_parent? ROOM
 ---@field mezzanines? MEZZANINE[]
 ---@field tak4_role? string
----@field tak4_plan? table
----@field tak4_flow? table
+---@field tak4_plan? table Base room facility plan (profile/budget/used/remaining).
+---@field tak4_flow? table Base or copied story flow values.
+---@field tak4_budget? TAK4_STORY_BUDGET Story-room normal budget unit (D1 metadata; D2 executes).
+
+---@class TAK4_STORY_BUDGET
+---@field role string "entry"|"wing"|"annex"|"gallery".
+---@field cells integer Own cell extent (#cells).
+---@field units integer max(1, ceil(cells/4)).
+---@field items integer Normal item budget ceiling.
+---@field monsters integer Normal monster budget ceiling.
+---@field secrets integer Secret-slot budget (gallery/annex only).
+---@field dressing integer Prefab dressing budget ceiling.
+---@field pressure? string Story pressure metadata.
+---@field arc_role? string Story encounter arc role.
+---@field secret_room? boolean Mirrors is_secret.
+---@field eligible boolean True when the room is eligible for normal budgets.
 
 ---@class STOREY_CELL
 ---@field sx integer
@@ -320,6 +361,14 @@
 ---@field kind string "stair"|"door"|"bridge"|"crossing"
 ---@field from? ROOM|STOREY_ROOM
 ---@field to? ROOM|STOREY_ROOM
+---@field R1? ROOM|STOREY_ROOM Normal room-connection alias of from.
+---@field R2? ROOM|STOREY_ROOM Normal room-connection alias of to.
+---@field other_room? fun(self: STOREY_LINK, R: ROOM|STOREY_ROOM): ROOM|STOREY_ROOM Normal room-connection method.
+---@field is_secret? boolean Secret link flag (default false; optional).
+---@field is_locked? boolean Locked flag (default derived from lock/locked; optional).
+---@field locked? boolean Optional lock flag source.
+---@field lock? table|boolean Optional lock record/goals or true.
+---@field enabled? boolean Eligibility flag (false excludes link from traversal).
 ---@field slab_owner? ROOM|STOREY_ROOM|STOREY_LINK Bridge/crossing self-ownership of its deck/slab.
 ---@field roof_owner? ROOM|STOREY_ROOM|STOREY_LINK Bridge/crossing self-ownership of its roof.
 ---@field id? integer

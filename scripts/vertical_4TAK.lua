@@ -15,9 +15,12 @@
 --      story collection/fields/containers (sync_story_collection,
 --      story_collection, upper_story_rooms, set_story_index/fields,
 --      story_chunks/story_edges), each_base, each_story, each, all,
---      story_rooms, links, is_story_room, exposure (with file-local seed
---      lookup/classification helpers), refresh_room, refresh_all, floor_of,
---      queue_links.
+--      each_playable/playable_rooms, story_rooms, links, story_links,
+--      each_link/all_links/room_links, register_link/link_endpoints/
+--      link_locked/link_open/is_story_room, prepare_story_room/set_secret/
+--      prepare_level (game-facing story metadata and budgets), exposure
+--      (with file-local seed lookup/classification helpers), refresh_room,
+--      refresh_all, floor_of, queue_links.
 --
 -- Private helpers stay local to this file; public names are module-prefixed.
 -- See docs/4TAK-data-contracts.md and scripts/types_4TAK.lua for the record
@@ -111,14 +114,22 @@ function TAK4_VERTICAL.index(LEVEL,SEEDS)
       LEVEL.tak4_seed_w, LEVEL.tak4_seed_h = SEED_W, SEED_H
     end
     -- Ensure the canonical unified story collection exists even when no
-    -- tower was built (base/surface story records with story_index = 0).
-    if TAK4_ROOMS and TAK4_ROOMS.sync_story_collection then
+    -- tower was built (base/surface story records with story_index = 0),
+    -- normalize story links and prepare ordinary room metadata/budgets.
+    if TAK4_ROOMS and TAK4_ROOMS.prepare_level then
+      TAK4_ROOMS.prepare_level(LEVEL)
+    elseif TAK4_ROOMS and TAK4_ROOMS.sync_story_collection then
       TAK4_ROOMS.sync_story_collection(LEVEL)
     end
     -- Refresh per-story exposure once cells and the explicit grid lookup
     -- exist. Base room exposure is left untouched.
     if TAK4_ROOMS and TAK4_ROOMS.refresh_all then
       TAK4_ROOMS.refresh_all(LEVEL)
+    end
+    -- 4TAK encounter arc: give story rooms their own paced metadata when
+    -- the arc module is loaded (no-op before storeys exist).
+    if ArcTAK4_sync_story_rooms then
+      ArcTAK4_sync_story_rooms(LEVEL)
     end
   end
   return index
@@ -386,6 +397,34 @@ function TAK4_ROOMS.all(LEVEL)
   return out
 end
 
+-- Gameplay/quest/report iteration over every playable room: base rooms
+-- (LEVEL.rooms) first, then upper story/gallery rooms (same references as
+-- LEVEL.story_rooms), each exactly once. The host base room is never
+-- duplicated by the story view. Before storeys exist this is exactly the
+-- base-only view. Use each_base/each_story for explicit single-layer loops.
+function TAK4_ROOMS.each_playable(LEVEL, callback)
+  if type(LEVEL) ~= "table" or type(callback) ~= "function" then return end
+  local seen = {}
+  for _,R in ipairs(LEVEL.rooms or {}) do
+    if type(R) == "table" and not seen[R] then
+      seen[R] = true
+      callback(R, "base")
+    end
+  end
+  for _,R in ipairs(TAK4_ROOMS.upper_story_rooms(LEVEL)) do
+    if type(R) == "table" and not seen[R] then
+      seen[R] = true
+      callback(R, "storey")
+    end
+  end
+end
+
+function TAK4_ROOMS.playable_rooms(LEVEL)
+  local out = {}
+  TAK4_ROOMS.each_playable(LEVEL, function(R) table.insert(out, R) end)
+  return out
+end
+
 -- Compatibility name: returns the upper story-room view (canonical collection
 -- filtered to story rooms, or the legacy LEVEL.storeys.rooms fallback). Use
 -- TAK4_ROOMS.story_collection / TAK4_ROOMS.all_story_rooms for every story
@@ -401,8 +440,161 @@ function TAK4_ROOMS.links(LEVEL)
   return LEVEL.storeys.links or {}
 end
 
+-- Unified story-link view: LEVEL.storeys.links plus raised crossings even
+-- when no tower was built (same refs, no duplicates).
+function TAK4_ROOMS.story_links(LEVEL)
+  local out, seen = {}, {}
+  local function add(L)
+    if type(L) ~= "table" or seen[L] then return end
+    seen[L] = true
+    table.insert(out, L)
+  end
+  if type(LEVEL) == "table" then
+    if type(LEVEL.storeys) == "table" and type(LEVEL.storeys.links) == "table" then
+      for _,L in ipairs(LEVEL.storeys.links) do add(L) end
+    end
+    if type(LEVEL.tak4_crossings) == "table" then
+      for _,L in ipairs(LEVEL.tak4_crossings) do add(L) end
+    end
+  end
+  return out
+end
+
 function TAK4_ROOMS.is_story_room(R)
   return R and R.is_story_room == true
+end
+
+-- Normal room-connection semantics for story links. Existing storey records
+-- keep kind/from/to and kind-specific fields; link records also get R1/R2
+-- aliases, other_room() and lock/eligibility flags. Base LEVEL.conns and
+-- base room arrays are never modified (story rooms are attached only).
+local function link_endpoints(L)
+  if type(L) ~= "table" then return nil, nil end
+  local a = L.R1
+  if a == nil then a = L.from end
+  local b = L.R2
+  if b == nil then b = L.to end
+  return a, b
+end
+
+function TAK4_ROOMS.link_endpoints(L)
+  return link_endpoints(L)
+end
+
+function TAK4_ROOMS.other_room(L, R)
+  local a, b = link_endpoints(L)
+  if R == a then return b end
+  if R == b then return a end
+  error("wrong room for story link")
+end
+
+local function story_link_other_room(self, R)
+  return TAK4_ROOMS.other_room(self, R)
+end
+
+function TAK4_ROOMS.link_locked(L)
+  if type(L) ~= "table" then return false end
+  if L.lock ~= nil and L.lock ~= false then return true end
+  if L.locked == true or L.is_locked == true then return true end
+  return false
+end
+
+-- Cross-layer link eligibility: unlocked/open by default; secrets and
+-- locked/disabled links are excluded unless opts explicitly allows them
+-- (allow_locked, allow_secrets) or supplies a lock_ok/goal_ok predicate.
+function TAK4_ROOMS.link_open(L, opts)
+  if type(L) ~= "table" then return false end
+  opts = opts or {}
+  if L.enabled == false then return false end
+  if L.is_secret and not opts.allow_secrets then return false end
+  if TAK4_ROOMS.link_locked(L) then
+    if opts.allow_locked then return true end
+    if type(opts.lock_ok) == "function" then
+      return opts.lock_ok(L) and true or false
+    end
+    if type(L.lock) == "table" and type(opts.goal_ok) == "function" then
+      for _,G in ipairs(L.lock.goals or {}) do
+        if not opts.goal_ok(G) then return false end
+      end
+      return true
+    end
+    return false
+  end
+  return true
+end
+
+-- Register/normalize one story link record. Idempotent. Attaches the link
+-- to story-room conns only; a base host endpoint keeps its original conns
+-- array (unified room_links sees the incident story link instead).
+function TAK4_ROOMS.register_link(LEVEL, L)
+  if type(L) ~= "table" then return L end
+  local a, b = link_endpoints(L)
+  if L.R1 == nil and a ~= nil then L.R1 = a end
+  if L.R2 == nil and b ~= nil then L.R2 = b end
+  if L.from == nil and a ~= nil then L.from = a end
+  if L.to == nil and b ~= nil then L.to = b end
+  if type(L.other_room) ~= "function" then L.other_room = story_link_other_room end
+  if L.is_secret == nil then L.is_secret = false end
+  if L.is_locked == nil then L.is_locked = TAK4_ROOMS.link_locked(L) end
+  if L.enabled == nil then L.enabled = true end
+  local function attach(R)
+    if type(R) ~= "table" then return end
+    if not TAK4_ROOMS.is_story_room(R) then return end
+    if type(R.conns) ~= "table" then R.conns = {} end
+    for _,existing in ipairs(R.conns) do
+      if existing == L then return end
+    end
+    table.insert(R.conns, L)
+  end
+  attach(a)
+  attach(b)
+  L._tak4_registered = true
+  return L
+end
+
+-- Unified room-link iteration: base LEVEL.conns first ("base"), then story
+-- links ("storey"). Before storeys exist this is the base-only view.
+function TAK4_ROOMS.each_link(LEVEL, callback)
+  if type(LEVEL) ~= "table" or type(callback) ~= "function" then return end
+  local seen = {}
+  for _,C in ipairs(LEVEL.conns or {}) do
+    if type(C) == "table" and not seen[C] then
+      seen[C] = true
+      callback(C, "base")
+    end
+  end
+  for _,L in ipairs(TAK4_ROOMS.story_links(LEVEL)) do
+    if not seen[L] then
+      seen[L] = true
+      callback(L, "storey")
+    end
+  end
+end
+
+function TAK4_ROOMS.all_links(LEVEL)
+  local out = {}
+  TAK4_ROOMS.each_link(LEVEL, function(L) table.insert(out, L) end)
+  return out
+end
+
+-- Incident normal room links for a room: its own conns plus any story link
+-- whose endpoints touch R (lets base hosts participate without mutating
+-- their conns/ownership arrays).
+function TAK4_ROOMS.room_links(LEVEL, R)
+  local out, seen = {}, {}
+  local function add(L)
+    if type(L) ~= "table" or seen[L] then return end
+    seen[L] = true
+    table.insert(out, L)
+  end
+  if type(R) == "table" then
+    for _,C in ipairs(R.conns or {}) do add(C) end
+  end
+  for _,L in ipairs(TAK4_ROOMS.story_links(LEVEL)) do
+    local a, b = link_endpoints(L)
+    if a == R or b == R then add(L) end
+  end
+  return out
 end
 
 -- Exposure classification helpers. These are deliberately conservative:
@@ -584,6 +776,9 @@ function TAK4_ROOMS.refresh_room(LEVEL,R,ctx_or_grid)
   TAK4_ROOMS.exposure(LEVEL,R,ctx_or_grid)
   R.cell_count=#(R.cells or {})
   R.svolume=R.cell_count
+  if TAK4_ROOMS.prepare_story_room then
+    TAK4_ROOMS.prepare_story_room(LEVEL,R)
+  end
 end
 
 function TAK4_ROOMS.refresh_all(LEVEL,ctx_or_grid)
@@ -600,6 +795,161 @@ function TAK4_ROOMS.refresh_all(LEVEL,ctx_or_grid)
       TAK4_ROOMS.refresh_room(LEVEL,R)
     end
   end
+end
+
+-- Story room secret flag support (mirrors is_secret/secret; never touches
+-- the host base room or its area ownership).
+function TAK4_ROOMS.set_secret(R, on)
+  if type(R) ~= "table" then return R end
+  R.is_secret = on and true or false
+  R.secret = R.is_secret
+  if type(R.tak4_budget) == "table" then
+    R.tak4_budget.secret_room = R.is_secret
+  end
+  return R
+end
+
+local STORY_ARC_PRESSURE = {
+  intro = "low",
+  ambush = "high",
+  arena = "high",
+  climax = "high",
+  exit = "high",
+}
+
+local function default_story_flow()
+  return { hub = 0, loop = 1, balcony = 1, bridge = 1, upper_room = 1, gallery = 1 }
+end
+
+-- Give an upper story/gallery room ordinary room-facing gameplay metadata:
+-- inherited theme/zone/quest/main_tex/materials (references/values only; the
+-- host room is never modified), role flags, own cell extent, secret support,
+-- pressure/arc role and one normal budget unit derived from its own cells and
+-- role. Idempotent; D2 executes the budget (items/monsters/secrets/prefab
+-- dressing) using story-local spots.
+function TAK4_ROOMS.prepare_story_room(LEVEL, R, opts)
+  if type(R) ~= "table" then return R end
+  if not TAK4_ROOMS.is_story_room(R) then return R end
+  opts = opts or {}
+
+  local role = opts.role or R.story_role or R.room_role
+  if role == "gallery" or role == "annex" or
+     R.annex or R.is_annex or R.is_gallery then
+    role = role or "annex"
+    R.annex = true
+  elseif role == "wing" or R.is_wing then
+    role = "wing"
+  else
+    role = role or "entry"
+  end
+  R.story_role = role
+  R.room_role = role
+  R.is_entry = (role == "entry")
+  R.is_wing = (role == "wing")
+  R.is_annex = (role == "annex" or role == "gallery")
+  R.is_gallery = R.is_annex
+  if R.is_annex then R.annex = true end
+
+  local host = R.host
+  if not host then
+    local cell = R.cells and R.cells[1]
+    local area = cell and cell.area
+    host = area and area.room or nil
+    if host then R.host = host end
+  end
+
+  local mats = R.story_materials
+  if type(mats) == "table" then
+    if R.main_tex == nil then R.main_tex = mats.wall end
+    if R.floor_mat == nil then R.floor_mat = mats.floor end
+    if R.ceil_mat == nil then R.ceil_mat = mats.ceil end
+  end
+  if host then
+    if R.theme == nil then R.theme = host.theme end
+    if R.zone == nil then R.zone = host.zone end
+    if R.quest == nil then R.quest = host.quest end
+    if R.main_tex == nil then R.main_tex = host.main_tex end
+    if R.floor_mat == nil then R.floor_mat = host.floor_mat end
+    if R.ceil_mat == nil then R.ceil_mat = host.ceil_mat end
+    if R.light_level == nil then R.light_level = host.light_level end
+  end
+  if R.host_area == nil then
+    local cell = R.cells and R.cells[1]
+    local A = cell and cell.area
+    if not A and host and host.areas then A = host.areas[1] end
+    if A then R.host_area = A end
+  end
+
+  local cells = #(R.cells or {})
+  R.cell_count = cells
+  R.svolume = cells
+  if R.is_secret == nil then R.is_secret = false end
+  R.is_secret = R.is_secret == true
+  R.secret = R.is_secret
+
+  if type(R.tak4_flow) ~= "table" then
+    if host and type(host.tak4_flow) == "table" then
+      local flow = {}
+      for k, v in pairs(host.tak4_flow) do flow[k] = v end
+      R.tak4_flow = flow
+    else
+      R.tak4_flow = default_story_flow()
+    end
+  end
+  if R.tak4_role == nil then
+    R.tak4_role = (host and host.tak4_role) or ("story_" .. role)
+  end
+
+  if R.tak4_arc_role == nil then
+    R.tak4_arc_role = (host and host.tak4_arc_role) or "build"
+  end
+  if R.tak4_arc_phase == nil and host then
+    R.tak4_arc_phase = host.tak4_arc_phase
+  end
+  if R.tak4_arc_on_path == nil then R.tak4_arc_on_path = false end
+  if R.pressure == nil then
+    local want = STORY_ARC_PRESSURE[R.tak4_arc_role]
+    if want == nil and host then want = host.pressure end
+    R.pressure = want or "medium"
+  end
+
+  local units = math.max(1, math.ceil(cells / 4))
+  local weight = (role == "annex" or role == "gallery") and 1.5 or 1.0
+  local budget_units = math.max(1, math.floor(units * weight + 0.5))
+  local items = math.max(1, math.ceil(budget_units * 0.5))
+  local monsters = math.max(1, budget_units)
+  local secrets = (role == "annex" or role == "gallery") and
+    math.max(0, budget_units - 1) or 0
+  local dressing = math.max(1, budget_units * 2)
+  local budget = R.tak4_budget
+  if type(budget) ~= "table" then budget = {}; R.tak4_budget = budget end
+  budget.role = role
+  budget.cells = cells
+  budget.units = budget_units
+  budget.items = items
+  budget.monsters = monsters
+  budget.secrets = secrets
+  budget.dressing = dressing
+  budget.pressure = R.pressure
+  budget.arc_role = R.tak4_arc_role
+  budget.secret_room = R.is_secret
+  budget.eligible = true
+  return R
+end
+
+-- Idempotent level-level preparation: canonical collection, story metadata/
+-- budgets and normal link semantics for every story link. Safe before
+-- storeys exist (base-only no-op).
+function TAK4_ROOMS.prepare_level(LEVEL)
+  if type(LEVEL) ~= "table" then return LEVEL end
+  TAK4_ROOMS.sync_story_collection(LEVEL)
+  for _,L in ipairs(TAK4_ROOMS.story_links(LEVEL)) do
+    TAK4_ROOMS.register_link(LEVEL, L)
+  end
+  for _,R in ipairs(TAK4_ROOMS.upper_story_rooms(LEVEL)) do
+    TAK4_ROOMS.prepare_story_room(LEVEL, R)
+  end
+  return LEVEL
 end
 
 -- Room-facing helpers for systems that need to treat all stories alike.
@@ -623,20 +973,25 @@ function TAK4_ROOMS.window_eligible(LEVEL, R, dir, ctx_or_grid)
   return (kind ~= nil and WINDOW_EXPOSURE[kind] == true), kind
 end
 
-function TAK4_ROOMS.queue_links(LEVEL,reach,changed_ref)
-  -- Story links are unlocked room-to-room links. Used by post-build quest
-  -- validation or diagnostics; pre-build callers have no storeys yet.
-  if type(LEVEL) ~= "table" or type(LEVEL.storeys) ~= "table" or
-     type(LEVEL.storeys.links) ~= "table" or type(reach) ~= "table" then
+function TAK4_ROOMS.queue_links(LEVEL,reach,changed_ref,opts)
+  -- Story links are normal room-to-room links. Unlocked/open links propagate
+  -- reachability; locked/secret/disabled links are excluded unless opts
+  -- explicitly allows them (allow_locked/allow_secrets/lock_ok/goal_ok).
+  -- Pre-build callers have no storeys/links yet (no-op).
+  if type(LEVEL) ~= "table" or type(reach) ~= "table" then
     return
   end
+  local links = TAK4_ROOMS.story_links(LEVEL)
+  if #links == 0 then return end
   for _=1,16 do
     local changed=false
-    for _,L in ipairs(LEVEL.storeys.links) do
-      local a,b=L.from,L.to
-      if a and b then
-        if reach[a] and not reach[b] then reach[b]=true; changed=true end
-        if reach[b] and not reach[a] then reach[a]=true; changed=true end
+    for _,L in ipairs(links) do
+      if TAK4_ROOMS.link_open(L, opts) then
+        local a,b = link_endpoints(L)
+        if a and b then
+          if reach[a] and not reach[b] then reach[b]=true; changed=true end
+          if reach[b] and not reach[a] then reach[a]=true; changed=true end
+        end
       end
     end
     if not changed then break end

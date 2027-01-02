@@ -52,8 +52,9 @@
   --check regression assertions for unmodified Deanship runs.
 
 .PARAMETER Smoke
-  Run test_vertical.lua, test_bridges.lua and test_city.lua, then one quick
-  Deanship generation. Smoke forces quick mode.
+  Run test_vertical.lua, test_bridges.lua, test_city.lua,
+  test_story_context.lua and test_story_gameplay.lua, then one quick Deanship
+  generation. Smoke forces quick mode.
 
 .PARAMETER Lua
   Lua interpreter path override. Otherwise auto-detects lua on PATH, then
@@ -336,7 +337,7 @@ try {
     if ($Smoke) {
         $stage = "lua-tests"
         $luaExe = Resolve-LuaInterpreter -Override $Lua -Root $repoRoot
-        $tests = @("test_vertical.lua", "test_bridges.lua", "test_city.lua", "test_story_context.lua")
+        $tests = @("test_vertical.lua", "test_bridges.lua", "test_city.lua", "test_story_context.lua", "test_story_gameplay.lua")
         $luaLog = [System.Text.StringBuilder]::new()
         $testResults = @()
         Push-Location $repoRoot

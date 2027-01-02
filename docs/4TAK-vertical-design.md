@@ -242,10 +242,25 @@ room clusters, not as isolated-room fallbacks.
   bays/trim; exposed window cells cut wall runs (with a top lintel on taller
   stories) and 192-wide story door links get non-blocking arch frames without
   changing link spans. Story prefab picks use an isolated deterministic RNG
-  stream; base rooms keep their existing window/prefab path. Remaining gaps
-  are architectural-only story dressing (no gameplay prefabs/budgets, floor/
-  ceiling content prefabs or door-leaf entities), below-ground stories
-  (stage C deferred) and stage D gameplay/quest parity.
+  stream; base rooms keep their existing window/prefab path.
+- Landed story-room gameplay/quest graph foundation (stage D1): unified
+  playable room iteration (`each_playable`/`playable_rooms`) includes base +
+  story rooms once (no host double count); story rooms receive ordinary
+  room-facing metadata (role flags, inherited theme/zone/main_tex/quest,
+  own extent, secret support, arc role/pressure and `tak4_budget` with normal
+  items/monsters/secrets/dressing ceilings) without mutating host base areas;
+  stair/gallery/bridge/crossing links carry normal connection semantics
+  (`R1`/`R2`, `other_room`, kinds, lock/eligibility flags) and attach to
+  story `conns` only, with base↔story connectivity exposed non-destructively
+  through unified link views; quest reachability/layout and arc/interest/
+  balance reports include story rooms/links when storeys exist while
+  pre-build behavior stays base-only. Base room budgets/placement stats and
+  generated geometry are unchanged. Remaining: D2 executes the prepared
+  budgets/dressing/encounters/secrets with story-local spots (and removes the
+  legacy per-mezzanine storey reward shortcut once parity is complete);
+  below-ground stories (stage C) remain deferred. Architectural-only gaps
+  remain floor/ceiling content prefabs, door-leaf entities and diagonal
+  story-cell window candidates.
 
 ### 2. Variable-pitch upper plates - landed
 
@@ -272,10 +287,10 @@ room clusters, not as isolated-room fallbacks.
 ### 4. Navigation, gameplay and quality validation - in progress
 
 - Project every walkable floor and connector into the 4TAK nav graph.
-- Make storey and gallery rooms first-class for gameplay budgets, exposure and
-  quest/room iteration.
-- Place prefabs, starts, items, monsters and encounters on the correct floor
-  identity.
+- Storey and gallery rooms are first-class for budgets, exposure, arc roles
+  and quest/room/link iteration (stage D1 landed); D2 still places actual
+  prefabs, starts, items, monsters, encounters and secrets on the correct
+  floor identity using story-local spots.
 - Check route reachability, vertical bypasses, falls/void edges, ceiling
   clearance, elevator access, and two-player landing/bridge widths.
 - Test repeated seeds, compile BSP/VIS/RAD, then inspect representative maps

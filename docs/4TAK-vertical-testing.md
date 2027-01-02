@@ -32,6 +32,7 @@ lua tools/4TAKbrush/test_vertical.lua
 lua tools/4TAKbrush/test_bridges.lua
 lua tools/4TAKbrush/test_city.lua
 lua tools/4TAKbrush/test_story_context.lua
+lua tools/4TAKbrush/test_story_gameplay.lua
 ```
 
 | Test | Covers |
@@ -39,12 +40,13 @@ lua tools/4TAKbrush/test_story_context.lua
 | `test_vertical.lua` | Base vs `area_at(z)` ownership, `space_at`, `spaces_in`, diagonal seed `.top`, explicit span-area precedence, edge window elevation and legacy edge fallback; story-room data model: canonical `LEVEL.story_rooms` base+story refs/no duplicates, signed `story_index` including negative helper/datum, surface story 0, floor/ceil/ownership fields, story-local `story_chunks`/`story_edges`, deprecated `LEVEL.storeys.rooms` alias refs. |
 | `test_bridges.lua` | Tower bridge planning on both axes, equal-level and stair-bridge rises (16/128/192), gallery-edge expanded bounds, and rejection of locked/blocked/overlapping/obstructed/low spans. |
 | `test_city.lua` | City structural wall texture (`e3u1/window4_1`) face-content override for solid brushes only. |
-| `test_story_context.lua` | Stages B1/B2: base-adapter vs story context lookup with global `SEEDS=nil` (including signed negative `story_index`/explicit datum), `story_chunks`/`story_edges` population from cells/walls/openings/doors/stair cuts, per-cell exposure metadata (`exposure.cell_dirs`) + window eligibility, `TAK4_STOREYS.build` structural slots/shell cells without direct shell emission, shared story render consumption, and B2 prefab parity: exposed story boundary windows only (never sealed/dividers/excluded openings or stair cuts), theme/material `Fab_pick`/`Fabricate` skins through the shared pipeline, wall cuts/lintels, non-blocking 192-wide arch frames without mutating door links, no global `SEEDS/SEED_W/SEED_H` reads, and base rooms unaffected. |
+| `test_story_context.lua` | Stages B1/B2/D1 integration: base-adapter vs story context lookup with global `SEEDS=nil` (including signed negative `story_index`/explicit datum), `story_chunks`/`story_edges` population from cells/walls/openings/doors/stair cuts, per-cell exposure metadata (`exposure.cell_dirs`) + window eligibility, `TAK4_STOREYS.build` structural slots/shell cells without direct shell emission and normal story links/metadata without base-host conn mutation, shared story render consumption, and B2 prefab parity: exposed story boundary windows only (never sealed/dividers/excluded openings or stair cuts), theme/material `Fab_pick`/`Fabricate` skins through the shared pipeline, wall cuts/lintels, non-blocking 192-wide arch frames without mutating door links, no global `SEEDS/SEED_W/SEED_H` reads, and base rooms unaffected. |
+| `test_story_gameplay.lua` | Stage D1: unified playable iteration (base+story, no duplicates/host double count, pre-storey base-only), story metadata/role flags/inherited env-theme-zone-main_tex/secret support, per-role budgets per entry/wing/annex-gallery, normal link semantics (`R1`/`R2`, `other_room`, kinds, stair/door/bridge/crossing, base↔story view) with locked/disabled/unlocked reachability, base room graph unchanged, pre-storey quest helper compatibility, post-build quest reachability/layout metrics with story links, and distinct story counts in interest/quality/balance reports. |
 
 These tests stub `gui`/`GAME` and use synthetic seeds; they do not run a real
 generation or emit geometry.
 
-`tools/4TAK-check.ps1 -Smoke` runs all four tests plus one quick Deanship
+`tools/4TAK-check.ps1 -Smoke` runs all five tests plus one quick Deanship
 generation, reports pass/fail, and writes `report.json` + `lua-tests.log`.
 Lua is auto-detected from `lua` on PATH or `%TEMP%\opencode\wave_lua.exe`;
 override with `-Lua <path>`.
@@ -139,7 +141,7 @@ fixture to its `scripts/mezzanine.lua`, and delete the copy afterwards.
 | Base `Deanship` normal settings | Base/vertical smoke and regression run. | 0 errors; normally a tower/gallery (e.g. ROOM_40 annex `STOREY_ROOM_15`), an upstairs key, and a crossing; validate with the flags matching the final log. |
 | Industrial `Deanship` | Verify themed generation and navigation after vertical changes. | 0 errors; optional `check_balance.js`/storey checks as applicable. |
 | City theme sweep | Forced City theme in scratch runner (not stock config); checks structural sealing, terrain navigation, upper nodes and keys. | See results doc; `check_storeys.js`, `check_balance.js` and `mixed.js` as relevant. |
-| `test_vertical.lua`, `test_bridges.lua`, `test_city.lua`, `test_story_context.lua` | Fast no-engine regressions; run on every ownership/planner/renderer-context/brush change. | Prints its pass line and exits 0. |
+| `test_vertical.lua`, `test_bridges.lua`, `test_city.lua`, `test_story_context.lua`, `test_story_gameplay.lua` | Fast no-engine regressions; run on every ownership/planner/renderer-context/gameplay-graph/brush change. | Prints its pass line and exits 0. |
 
 ## 3. Export and log checkers
 

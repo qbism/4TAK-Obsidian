@@ -3848,6 +3848,52 @@ function Quest_make_quests(LEVEL)
 end
 
 
+-- Story-aware iteration helpers. Before storeys exist these are exactly the
+-- base-room views (LEVEL.rooms / LEVEL.conns / R.conns), so pre-build quest
+-- behaviour is unchanged. After storeys exist, story rooms and their normal
+-- link records (stair/door/bridge/crossing) participate through the unified
+-- TAK4_ROOMS facade without mutating base room arrays.
+local function quest_playable_rooms(LEVEL)
+  if TAK4_ROOMS and TAK4_ROOMS.playable_rooms then
+    return TAK4_ROOMS.playable_rooms(LEVEL)
+  end
+  return LEVEL.rooms or {}
+end
+
+local function quest_room_links(LEVEL, R)
+  if TAK4_ROOMS and TAK4_ROOMS.room_links then
+    return TAK4_ROOMS.room_links(LEVEL, R)
+  end
+  return R and R.conns or {}
+end
+
+local function quest_story_links(LEVEL)
+  if TAK4_ROOMS and TAK4_ROOMS.story_links then
+    return TAK4_ROOMS.story_links(LEVEL)
+  end
+  return {}
+end
+
+local function quest_all_links(LEVEL)
+  if TAK4_ROOMS and TAK4_ROOMS.all_links then
+    return TAK4_ROOMS.all_links(LEVEL)
+  end
+  return LEVEL.conns or {}
+end
+
+local function quest_link_locked(C)
+  if type(C) ~= "table" then return false end
+  if C.lock ~= nil and C.lock ~= false then return true end
+  if TAK4_ROOMS and TAK4_ROOMS.link_locked then
+    return TAK4_ROOMS.link_locked(C)
+  end
+  return C.locked == true or C.is_locked == true
+end
+
+local function quest_link_disabled(C)
+  return type(C) == "table" and C.enabled == false
+end
+
 -- Simulate key/switch acquisition over the room graph and make sure the
 -- exit can be reached.  This catches keys placed behind their own door
 -- and other softlocks.
@@ -3875,48 +3921,82 @@ function Quest_validate_reachability(LEVEL)
 
   local changed = true
 
+  local function collect_goal(G)
+    if G.room and reach[G.room] then
+      if G.kind == "KEY" and G.item and not keys[G.item] then
+        keys[G.item] = true
+        changed = true
+      elseif G.kind == "SWITCH" then
+        local id = G.item or G.tag
+        if id and not switches[id] then
+          switches[id] = true
+          changed = true
+        end
+      end
+    end
+  end
+
+  local function traverse_link(C)
+    if quest_link_disabled(C) then return end
+    local a, b = C.R1 or C.from, C.R2 or C.to
+    if not (a and b) or (reach[a] == reach[b]) then return end
+    local pass = true
+    if type(C.lock) == "table" then
+      for _, G in ipairs(C.lock.goals or {}) do
+        if not goal_satisfied(G) then
+          pass = false
+          break
+        end
+      end
+    elseif quest_link_locked(C) then
+      pass = false
+    end
+    if pass then
+      if reach[a] then reach[b] = true else reach[a] = true end
+      changed = true
+    end
+  end
+
   while changed do
     changed = false
 
     -- collect goals found in reachable rooms
     for _, Q in ipairs(LEVEL.quests or {}) do
       for _, G in ipairs(Q.goals or {}) do
-        if G.room and reach[G.room] then
-          if G.kind == "KEY" and G.item and not keys[G.item] then
-            keys[G.item] = true
-            changed = true
-          elseif G.kind == "SWITCH" then
-            local id = G.item or G.tag
-            if id and not switches[id] then
-              switches[id] = true
-              changed = true
-            end
-          end
-        end
+        collect_goal(G)
+      end
+    end
+    -- story-room goals are optional post-build data; base goals above are
+    -- unchanged from the pre-storey pipeline
+    for _, R in ipairs(quest_playable_rooms(LEVEL)) do
+      if R.is_story_room then
+        for _, G in ipairs(R.goals or {}) do collect_goal(G) end
       end
     end
 
     -- traverse connections whose locks are satisfied
     for _, C in ipairs(LEVEL.conns or {}) do
-      local a, b = C.R1, C.R2
-
-      if a and b and (reach[a] ~= reach[b]) then
-        local pass = true
-
-        if C.lock then
-          for _, G in ipairs(C.lock.goals or {}) do
-            if not goal_satisfied(G) then
-              pass = false
-              break
+      if not quest_link_disabled(C) then
+        local a, b = C.R1, C.R2
+        if a and b and (reach[a] ~= reach[b]) then
+          local pass = true
+          if C.lock then
+            for _, G in ipairs(C.lock.goals or {}) do
+              if not goal_satisfied(G) then
+                pass = false
+                break
+              end
             end
           end
-        end
-
-        if pass then
-          if reach[a] then reach[b] = true else reach[a] = true end
-          changed = true
+          if pass then
+            if reach[a] then reach[b] = true else reach[a] = true end
+            changed = true
+          end
         end
       end
+    end
+    for _, C in ipairs(quest_story_links(LEVEL)) do
+      traverse_link(C)
     end
   end
 
@@ -3930,16 +4010,20 @@ function Quest_validate_reachability(LEVEL)
   for _ in pairs(keys) do num_keys = num_keys + 1 end
   gui.printf("  keys collected: %d\n", num_keys)
 
-  for _, C in ipairs(LEVEL.conns or {}) do
-    if C.lock and not (reach[C.R1] and reach[C.R2]) then
+  for _, C in ipairs(quest_all_links(LEVEL)) do
+    local a, b = C.R1 or C.from, C.R2 or C.to
+    if quest_link_locked(C) and not (reach[a] and reach[b]) then
       local needs = {}
 
-      for _, G in ipairs(C.lock.goals or {}) do
-        table.insert(needs, (G.kind or "?") .. ":" .. tostring(G.item or G.tag))
+      if type(C.lock) == "table" then
+        for _, G in ipairs(C.lock.goals or {}) do
+          table.insert(needs, (G.kind or "?") .. ":" .. tostring(G.item or G.tag))
+        end
       end
+      if #needs == 0 then table.insert(needs, "locked") end
 
       gui.printf("  blocked: %s (%s -- %s) needs %s\n",
-        tostring(C.name), tostring(C.R1 and C.R1.name), tostring(C.R2 and C.R2.name),
+        tostring(C.name), tostring(a and a.name), tostring(b and b.name),
         table.concat(needs, ", "))
     end
   end
@@ -3969,7 +4053,7 @@ function Quest_layout_metrics(LEVEL)
     local seen = {[src]=true}
     local q = {src}
     for _, R in ipairs(q) do
-      for _, C in ipairs(R.conns or {}) do
+      for _, C in ipairs(quest_room_links(LEVEL, R)) do
         if pass(C) then
           local N = C:other_room(R)
           if N and not seen[N] then
@@ -4014,48 +4098,66 @@ function Quest_layout_metrics(LEVEL)
     return true
   end
   local changed = true
-  while changed do
-    changed = false
-    for _, Q in ipairs(LEVEL.quests or {}) do
-      for _, G in ipairs(Q.goals or {}) do
-        if G.room and reach[G.room] then
-          if G.kind == "KEY" and G.item and not keys[G.item] then
-            keys[G.item] = true
-            changed = true
-          elseif G.kind == "SWITCH" then
-            local id = G.item or G.tag
-            if id and not switches[id] then
-              switches[id] = true
-              changed = true
-            end
-          end
-        end
-      end
-    end
-    for _, C in ipairs(LEVEL.conns or {}) do
-      local a, b = C.R1, C.R2
-      if a and b and (reach[a] ~= reach[b]) and not door_blocked(C) then
-        local pass = true
-        if C.lock then
-          for _, G in ipairs(C.lock.goals or {}) do
-            if not goal_satisfied(G) then pass = false break end
-          end
-        end
-        if pass then
-          if reach[a] then reach[b] = true else reach[a] = true end
+  local function collect_goal(G)
+    if G.room and reach[G.room] then
+      if G.kind == "KEY" and G.item and not keys[G.item] then
+        keys[G.item] = true
+        changed = true
+      elseif G.kind == "SWITCH" then
+        local id = G.item or G.tag
+        if id and not switches[id] then
+          switches[id] = true
           changed = true
         end
       end
+    end
+  end
+  local function traverse_link(C)
+    if quest_link_disabled(C) or door_blocked(C) then return end
+    local a, b = C.R1 or C.from, C.R2 or C.to
+    if not (a and b) or (reach[a] == reach[b]) then return end
+    local pass = true
+    if type(C.lock) == "table" then
+      for _, G in ipairs(C.lock.goals or {}) do
+        if not goal_satisfied(G) then pass = false break end
+      end
+    elseif quest_link_locked(C) then
+      pass = false
+    end
+    if pass then
+      if reach[a] then reach[b] = true else reach[a] = true end
+      changed = true
+    end
+  end
+  while changed do
+    changed = false
+    for _, Q in ipairs(LEVEL.quests or {}) do
+      for _, G in ipairs(Q.goals or {}) do collect_goal(G) end
+    end
+    for _, R in ipairs(quest_playable_rooms(LEVEL)) do
+      if R.is_story_room then
+        for _, G in ipairs(R.goals or {}) do collect_goal(G) end
+      end
+    end
+    for _, C in ipairs(LEVEL.conns or {}) do
+      traverse_link(C)
+    end
+    for _, C in ipairs(quest_story_links(LEVEL)) do
+      traverse_link(C)
     end
   end
   m.reachable = reach[finish] and true or false
 
   -- bypassable locks: both sides already connected unlockedly
   local open_seen = bfs_from(start, function(C)
-    return not C.lock and not C.is_secret and C.kind ~= "teleporter"
+    if quest_link_disabled(C) or C.is_secret or C.kind == "teleporter" then
+      return false
+    end
+    return not quest_link_locked(C)
   end)
-  for _, C in ipairs(LEVEL.conns or {}) do
-    if C.lock and C.R1 and C.R2 and open_seen[C.R1] and open_seen[C.R2] then
+  for _, C in ipairs(quest_all_links(LEVEL)) do
+    local a, b = C.R1 or C.from, C.R2 or C.to
+    if quest_link_locked(C) and a and b and open_seen[a] and open_seen[b] then
       m.bypass = m.bypass + 1
     end
   end
@@ -4066,11 +4168,14 @@ function Quest_layout_metrics(LEVEL)
   -- total rooms), svolume-weighted via BFS layers: rooms at BFS
   -- depth d are "on a shortest path" only along one chain, so use
   -- the room count along one shortest path instead.
-  local pass_all = function(C) return not C.is_secret end
+  local pass_all = function(C)
+    if quest_link_disabled(C) then return false end
+    return not C.is_secret
+  end
   local dist = {[start]=0}
   local q = {start}
   for _, R in ipairs(q) do
-    for _, C in ipairs(R.conns or {}) do
+    for _, C in ipairs(quest_room_links(LEVEL, R)) do
       if pass_all(C) then
         local N = C:other_room(R)
         if N and not dist[N] then
@@ -4089,7 +4194,7 @@ function Quest_layout_metrics(LEVEL)
       path_weight = path_weight + (cur.svolume or 1)
       if cur == start then break end
       local best
-      for _, C in ipairs(cur.conns or {}) do
+      for _, C in ipairs(quest_room_links(LEVEL, cur)) do
         local N = C:other_room(cur)
         if N and dist[N] == dist[cur] - 1 then
           if not best or (N.svolume or 1) > (best.svolume or 1) then best = N end
@@ -4099,7 +4204,7 @@ function Quest_layout_metrics(LEVEL)
       guard = guard + 1
     end
   end
-  for _, R in ipairs(LEVEL.rooms) do
+  for _, R in ipairs(quest_playable_rooms(LEVEL)) do
     if not R.is_secret then tot = tot + (R.svolume or 1) end
   end
   m.avoidable = tot > 0 and (1 - path_weight / tot) or 0
@@ -4109,20 +4214,22 @@ function Quest_layout_metrics(LEVEL)
   -- cyclomatic number E - V + 1 (assumes one component)
   local verts, edges = 0, 0
   m.deadends = 0
-  for _, R in ipairs(LEVEL.rooms) do
+  for _, R in ipairs(quest_playable_rooms(LEVEL)) do
     if not R.is_secret then
       verts = verts + 1
       local deg = 0
-      for _, C in ipairs(R.conns or {}) do
-        if not C.is_secret then deg = deg + 1 end
+      for _, C in ipairs(quest_room_links(LEVEL, R)) do
+        if not C.is_secret and not quest_link_disabled(C) then deg = deg + 1 end
       end
       if deg <= 1 and R ~= finish then m.deadends = m.deadends + 1 end
     end
   end
-  for _, C in ipairs(LEVEL.conns or {}) do
-    if not C.is_secret and C.R1 and C.R2 and
-       not C.R1.is_secret and not C.R2.is_secret then
-      edges = edges + 1
+  for _, C in ipairs(quest_all_links(LEVEL)) do
+    if not C.is_secret and not quest_link_disabled(C) then
+      local a, b = C.R1 or C.from, C.R2 or C.to
+      if a and b and not a.is_secret and not b.is_secret then
+        edges = edges + 1
+      end
     end
   end
   m.loops = edges - verts + 1

@@ -381,7 +381,25 @@ function V.new_story_room(LEVEL, graph, tower, opts)
   room.host = host
   room.tower = tower
   room.is_story_room = true
-  if opts.annex then room.annex = true end
+  local role = opts.role
+  if not role then
+    if opts.annex then role = "annex" else role = "entry" end
+  end
+  if role == "annex" or role == "gallery" or opts.annex then
+    room.annex = true
+    room.is_annex = true
+    room.is_gallery = true
+  elseif role == "wing" then
+    room.is_wing = true
+  else
+    role = role or "entry"
+    room.is_entry = true
+  end
+  room.story_role = role
+  room.room_role = role
+  if TAK4_ROOMS and TAK4_ROOMS.prepare_story_room then
+    TAK4_ROOMS.prepare_story_room(LEVEL, room, { role = role })
+  end
   table.insert(LEVEL.story_rooms, room)
   graph.rooms[id] = room
   if tower then table.insert(tower.rooms, room) end
@@ -441,11 +459,12 @@ function V.build(LEVEL, SEEDS, plate, plan, material)
       ground_datum = ground_datum,
       host = A.room,
       annex = opts and opts.annex,
+      role = opts and opts.role,
     })
   end
-  local entry = new_room()
-  local wing = plan.wing and new_room()
-  local annex_room = plan.annex and new_room({annex=true})
+  local entry = new_room({role="entry"})
+  local wing = plan.wing and new_room({role="wing"})
+  local annex_room = plan.annex and new_room({annex=true, role="annex"})
   plate.name,plate.entry = "STOREY_"..plate.id,entry
   local cell_room = {}
   local shell_cells = {}
@@ -536,6 +555,9 @@ function V.build(LEVEL, SEEDS, plate, plan, material)
   plate.connector = stair
   table.insert(graph.links,stair)
   if tower then table.insert(tower.links,stair) end
+  if TAK4_ROOMS and TAK4_ROOMS.register_link then
+    TAK4_ROOMS.register_link(LEVEL, stair)
+  end
   if plan.previous then
     stair.departure = 2*mid-stair.center
     switchback(LEVEL,plate,stair)
@@ -611,6 +633,9 @@ function V.build(LEVEL, SEEDS, plate, plan, material)
     table.insert(plate.doors,door)
     table.insert(graph.links,door)
     if tower then table.insert(tower.links,door) end
+    if TAK4_ROOMS and TAK4_ROOMS.register_link then
+      TAK4_ROOMS.register_link(LEVEL, door)
+    end
     return door
   end
   if wing then
@@ -725,6 +750,13 @@ function V.build(LEVEL, SEEDS, plate, plan, material)
     publish(entry, { slab_slot = slab_slot, shell = shell, primary = true })
     if wing then publish(wing, nil) end
     if annex_room then publish(annex_room, { roof_slot = roof_slot }) end
+  end
+  if TAK4_ROOMS and TAK4_ROOMS.prepare_story_room then
+    TAK4_ROOMS.prepare_story_room(LEVEL, entry, { role = "entry" })
+    if wing then TAK4_ROOMS.prepare_story_room(LEVEL, wing, { role = "wing" }) end
+    if annex_room then
+      TAK4_ROOMS.prepare_story_room(LEVEL, annex_room, { role = "annex" })
+    end
   end
 
   gui.printf("4TAK storeys: %s -> %s%s grid=128x128x192 xy=%d,%d..%d,%d floors=%d/%d clear=%d/%d stair=%d tower=%d\n",
@@ -933,6 +965,9 @@ function V.build_bridges(LEVEL,SEEDS,bridges)
       b.slab_owner,b.roof_owner = b,b
       table.insert(graph.bridges,b)
       table.insert(graph.links,b)
+      if TAK4_ROOMS and TAK4_ROOMS.register_link then
+        TAK4_ROOMS.register_link(LEVEL, b)
+      end
       local axis,u,z,bd = b.axis,b.u,b.z,b.boundary
       local zLo,zHi = math.min(b.z,b.z2 or b.z),math.max(b.z,b.z2 or b.z)
       for _,S in ipairs(b.cells) do
@@ -1222,6 +1257,9 @@ function V.cross(LEVEL,SEEDS)
     c.slab_owner,c.roof_owner = c,c
     table.insert(LEVEL.tak4_crossings,c)
     if LEVEL.storeys then table.insert(LEVEL.storeys.links,c) end
+    if TAK4_ROOMS and TAK4_ROOMS.register_link then
+      TAK4_ROOMS.register_link(LEVEL, c)
+    end
     local dx,dy = geom.delta(c.dir)
     local function point(d,u) return c.x+dx*d+dy*u,c.y+dy*d+dx*u end
     local A,B = c.sides[1].area,c.sides[2].area

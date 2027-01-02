@@ -195,39 +195,51 @@ Target model:
 
 ### D. Gameplay and quest parity
 
-- Apply normal room budgets to every story for items, monsters, arc roles,
-  secrets and prefab dressing.
-- Count gallery/entry/wing rooms distinctly without double-counting the host
-  base room.
-- Make bridge, gallery and stair links use the same room/link vocabulary in
-  quest iteration and reachability validation as base-room connections.
+#### D1 landed: story-room gameplay/quest graph, budgets and normal links
 
-## Current next step: stage D gameplay/quest parity
+- Unified playable-room iteration (`TAK4_ROOMS.each_playable`/`playable_rooms`)
+  returns base + upper story rooms once, never double-counting the host;
+  base-only (`each_base`) and story-only (`each_story`/`upper_story_rooms`)
+  views remain, and pre-storey behavior is unchanged.
+- Every upper story/gallery room receives ordinary room-facing metadata
+  without touching host base areas: role flags
+  (`story_role`/`room_role`, `is_entry`/`is_wing`/`is_annex`/`is_gallery`),
+  inherited `theme`/`zone`/`quest`/`main_tex`/materials/`light_level`, own
+  `cell_count`/`svolume`, `is_secret`/`secret` support (`set_secret`),
+  copied `tak4_flow` + `tak4_role`, arc role/phase/pressure and a normal
+  `tak4_budget` derived from its own cells and role (`items`, `monsters`,
+  `secrets`, `dressing`; formulas in the data contracts). Base budgets and
+  placement stats are unchanged in D1.
+- Stair/door/bridge/crossing links keep their existing fields and gain normal
+  connection semantics (`R1`/`R2`, `other_room`, `link_kind` via `kind`,
+  `is_secret`/`is_locked`/`enabled`). They are attached to story-room `conns`
+  only; base `LEVEL.rooms`/`conns`/ownership and the pre-build graph are never
+  rewritten. Base↔story connectivity is exposed non-destructively through
+  `TAK4_ROOMS.room_links`, `story_links`, `all_links` and `queue_links`
+  (locked/secret/disabled links excluded unless opted in).
+- Quest reachability/layout metrics and arc/interest/balance reports use the
+  unified rooms/links when storeys exist (pre-build stays base-only); story
+  rooms get arc roles/pressure and distinct report counts. Bridges, gallery
+  doors and stairs are ordinary link kinds in diagnostics/reports, not special
+  graph paths.
+- Remaining D2 work: execute the prepared budgets on story rooms with
+  story-local prefab/placement spots (actual items, monsters, encounters,
+  secrets, prefab dressing, door-leaf entities; remove/replace the legacy
+  per-mezzanine storey reward shortcut when parity is complete). Grid
+  alignment/geometry, nav progression and withheld-key behavior stay
+  unchanged. Below-ground stories (stage C) remain deferred.
 
-Stages A, B1 and B2 are landed: the story-room data model, explicit
-story-local renderer/prefab context, shared structural shell rendering,
-per-cell exposure metadata, exposed-edge window prefabs and 192-wide door arch
-frames. Below-ground stories (stage C) are deferred. Stage B2 gaps intentionally
-left for stage D/later are architectural-only story prefabs (no gameplay
-prefabs/budgets, room roles, floor/ceiling content prefabs or door-leaf
-entities), no diagonal story-cell window candidates, and no below-ground
-exposure/window generation yet. The next work is stage D, making
-storey/gallery rooms first-class for gameplay budgets and quest/room iteration:
+## Current next step: stage D2 story-local placement/dressing/encounters
 
-- unified room iteration for gameplay budgets, interest/quality reports, quest
-  metrics and key/goal reachability;
-- one budget unit per story/gallery room based on its own extent and role,
-  rather than the legacy per-mezzanine "one pickup, small encounter" shortcut;
-- room ownership resolved through `space_at(z)` / `area_at(z)` or explicit
-  room cells, never the seed's base area;
-- distinct gallery/entry/wing rooms without double-counting the host;
-- story/gallery links validated with the same room/connection vocabulary as
-  base rooms;
-- per-edge exposure metadata is now available (`exposure.cell_dirs`) for
-  window/overlook decisions on any story without a "first story" check.
-
-Until this exists, gameplay and quest loops see `LEVEL.rooms` but not the
-story rooms, so removing `S.area` would not yet give true story parity.
+Stages A, B1, B2 and D1 are landed. D1 established unified playable room/
+link iteration, ordinary story metadata/roles/secrets, normal arc/pressure
+budgets (`tak4_budget`) and normal link semantics without changing base room
+graphs or generated geometry. Stage D2 will execute those budgets using
+story-local placement spots (items, monsters/encounters, secrets, prefab
+dressing/door leaves), removing the legacy per-mezzanine storey reward
+shortcut once parity is complete. Stage C (below-ground stories) remains
+deferred, as do diagonal story-cell window candidates and any prefab/floor/
+ceiling content prefabs that need story-local spot generation.
 
 ## Removing the S.area compatibility path
 

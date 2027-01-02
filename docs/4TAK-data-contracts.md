@@ -65,8 +65,11 @@ vertical index exist only after substep 6. `TAK4_STOREYS.build` publishes
 structural shell slots and populates `story_chunks`/`story_edges` per story
 room; `Render_all_chunks` consumes them through `Render_chunk` and the story
 context during render (substep 8), and `TAK4_VERTICAL.index` refreshes story
-exposure. All geometry and entities must be emitted before `navigation`
-(`NavTAK4_build`).
+exposure, normalizes story links and prepares ordinary story metadata/
+`tak4_budget` (`TAK4_ROOMS.prepare_level`; `ArcTAK4_sync_story_rooms` when the
+arc module is loaded). All geometry and entities must be emitted before
+`navigation` (`NavTAK4_build`). Story budgets/dressing/encounters are prepared
+metadata only in stage D1; their actual placement is stage D2.
 
 ---
 
@@ -241,7 +244,8 @@ Populated during later phases (all optional until set):
   from `story_index`), `slab_owner = R`, `roof_owner = R`, and empty
   `story_chunks`/`story_edges` containers (see STOREY_ROOM below). Existing
   base `floor_chunks`/`ceil_chunks`/`liquid_chunks` and all existing base room
-  fields are left untouched.
+  fields are left untouched. Base rooms are not given story budgets/role flags
+  or `tak4_budget`.
 - `Area_analyse_areas` calls `R:collect_seeds(SEEDS)` (fills `R.seeds`,
   `S.room`, bounding box); `Area_calc_volumes` sets `R.svolume`.
 - quests/theme/layout: `quest`, `zone`, `theme`, `main_tex`, `light_level`,
@@ -257,12 +261,16 @@ Ownership and constraints:
 
 - `ROOM_CLASS` methods (`get_env`, `total_conns`, `usable_chunks`, ...)
   operate on base rooms; story rooms share the record shape and metatable where
-  safe but have empty base arrays. Base rooms own their `Area`/chunk/edge
-  graph and are in `LEVEL.rooms`; quests, monsters, items, facility plans,
-  layout metrics and arc reports iterate `LEVEL.rooms`.
-- Upper story/gallery rooms use the shared `ROOM_CLASS`-compatible shape but
-  are **not** in `LEVEL.rooms`; see below. Do not mix them into base-room
-  loops until the item-3 gameplay parity migration.
+  safe and receive ordinary room-facing metadata (`TAK4_ROOMS.prepare_story_room`)
+  without owning host base areas. Base rooms own their `Area`/chunk/edge
+  graph and are in `LEVEL.rooms`. Pre-build quests (and actual entity placement
+  until D2) still iterate `LEVEL.rooms`; unified gameplay/report/quest helpers
+  use `TAK4_ROOMS.each_playable`/`playable_rooms` and normal room links when
+  storeys exist.
+- Upper story/gallery rooms use the shared `ROOM_CLASS`-compatible shape and
+  are **not** in `LEVEL.rooms`; see below. Their `conns` hold normal story-link
+  records, but base room `conns`/ownership/seeds are never rewritten when
+  growing upper wings.
 - Base rooms are created in `topology`; their heights/materials are final in
   `rooms-and-architecture`; entity/pickup stats are placed in `encounters` and
   `pickups`; navigation reads the finished graph. Never modify the base room
@@ -362,6 +370,44 @@ Optional/later fields:
   not receive exposure metadata.
 - `entities` is incremented by `Mezzanine_place_gameplay_all` through
   `room_at` for placement reporting; navigation reads `room.entities or 0`.
+
+### Story gameplay metadata and budgets (stage D1)
+
+`TAK4_ROOMS.prepare_story_room(LEVEL,R,opts)` (called from
+`new_story_room`, story build refresh and `TAK4_VERTICAL.index` via
+`prepare_level`) enriches every upper story/gallery room without mutating the
+host base room:
+
+- Role flags: `story_role`/`room_role` (`"entry"`, `"wing"`, `"annex"`,
+  `"gallery"`), booleans `is_entry`, `is_wing`, `is_annex`, `is_gallery`
+  (`annex=true` for annex/gallery rooms).
+- Inherited gameplay metadata (values/references only; no host access
+  changes): `theme`, `zone`, `quest` (references only, never inserted into
+  `zone.rooms`/`quest.rooms`), `main_tex`, `floor_mat`, `ceil_mat`,
+  `light_level`, shared `host_area` reference. `story_materials` wins over
+  host materials when present.
+- Own extent/secret/flow: `cell_count = #cells`, `svolume = cell_count`,
+  `is_secret`/`secret` (default `false`; `TAK4_ROOMS.set_secret(R,on)` flips
+  both), copied `tak4_flow` (never the host table) and `tak4_role`.
+- Arc/pressure: `tak4_arc_role` inherits the host's role (or `"build"`),
+  `tak4_arc_phase` inherits host phase, `tak4_arc_on_path = false` (optional
+  vertical detours, not base critical path), `pressure` derived from the arc
+  role map (`intro` low; `ambush`/`arena`/`climax`/`exit` high; otherwise host
+  pressure/medium). `ArcTAK4_sync_story_rooms(LEVEL)` re-syncs roles/pressure
+  when the arc module is loaded (called by `TAK4_VERTICAL.index`).
+- Normal budget unit `R.tak4_budget` (idempotent metadata; **D2 executes** the
+  items/monsters/secrets/prefab dressing using story-local spots):
+  `cells = #cells`; `base_units = max(1, ceil(cells/4))` (one unit per 2x2
+  cell extent); role weight `1.5` for `annex`/`gallery`, `1.0` otherwise;
+  `units = max(1, floor(base_units*weight + 0.5))` (stored field `units`);
+  `items = max(1, ceil(units*0.5))`; `monsters = max(1, units)`;
+  `secrets = (annex/gallery) and max(0, units-1) or 0`;
+  `dressing = max(1, units*2)`; plus `role`, `cells`, `pressure`, `arc_role`,
+  `secret_room`, `eligible=true`. This replaces no legacy rules and is not the
+  legacy per-mezzanine one-pickup shortcut; base room budgets/placement stats
+  stay unchanged in D1. D2 will add actual placement/dressing/encounters/
+  secrets with story-local spots and may add execution counters alongside
+  these ceilings.
 
 ### Compatibility view (`LEVEL.storeys.rooms`)
 
@@ -465,6 +511,25 @@ Links are appended in build order. All link records carry `kind`, `from`, `to`
 | `door` | `TAK4_STOREYS.build` (`add_door`) | `from`, `to`, `width=192`, `center`, `line`, `dir`, `floor_h=upper`. One for wing divider (`plate.door`), two for annex doors. |
 | `bridge` | `TAK4_STOREYS.build_bridges` | Planned fields: `axis`, `d1`, `d2`, `boundary`, `u`, `cells`, `z`, `z2`, `stair` (bool), `from_level`, `to_level`, `from_plan`, `to_plan`, `from_host`, `to_host`, `from_exit`, `to_exit`, `from_cell`, `to_cell`, `areaA`, `areaB`, `width`, `clear`. Built fields: `id = #graph.bridges+1`, `from`, `to` (story rooms), `slab_owner = roof_owner = self` (bridge spans own the deck/roof), `path` (world points), `ax/ay/bx/by`, `az/bz`; navigation adds `route`. Also inserted into `graph.bridges`. |
 | `crossing` | `TAK4_STOREYS.cross` | `id`, `from`, `to` (base rooms), `slab_owner = roof_owner = self` (crossing spans own the raised structure), `dir`, `sides` (each `{area,sign,steps,cells,path}`), `top`, `lo`, `roof`, `x`, `y`, `width`. Inserted into `LEVEL.tak4_crossings` and, if `LEVEL.storeys` exists, `LEVEL.storeys.links`; navigation adds `route`. |
+
+Normal link semantics (stage D1): every stair/door/bridge/crossing link
+record is normalized by `TAK4_ROOMS.register_link(LEVEL,L)` (idempotent;
+builders call it at creation and `prepare_level` catches up existing links).
+Existing `kind`, `from`,`to` and kind-specific fields are preserved; the
+record also gets `R1`/`R2` aliases of `from`/`to`, an `other_room(L,R)`
+method, `is_secret` (default false), `is_locked` (derived from
+`lock`/`locked`/`is_locked`) and `enabled` (default true). The link is
+attached to `conns` of **story-room endpoints only**; base `LEVEL.rooms`
+records, their `conns`/`areas`/`seeds` and the pre-build `LEVEL.conns` graph
+are never rewritten when growing upper wings. Base↔story connectivity is
+represented through the link view instead: a base host sees its stair/crossing
+via `TAK4_ROOMS.room_links(LEVEL,R)` (no base `conns` mutation). Raised
+crossings are included through `LEVEL.tak4_crossings` even when no tower
+exists; `TAK4_ROOMS.story_links`/`each_link`/`all_links`/`room_links` expose
+the unified view, and `TAK4_ROOMS.queue_links` propagates unlocked links
+(excluding locked/secret/disabled unless `opts` allows them). Quest
+reachability/layout helpers and arc/interest/balance reports use these
+unified views when storeys exist; pre-storey behavior remains base-only.
 
 `LEVEL.storeys.bridges` holds only built bridges (created when
 `build_bridges` runs with a non-empty planned list; otherwise nil).
@@ -676,15 +741,26 @@ room graphs.
 | `each_story(LEVEL, callback)` | Calls `callback(R, "storey")` for each `upper_story_rooms(LEVEL)` entry (canonical primary). Nil-safe. |
 | `each(LEVEL, callback)` | Base entries first, then story entries (existing callback contract preserved). |
 | `all(LEVEL)` | New array of base rooms then story rooms. |
+| `each_playable(LEVEL, callback)` | Game/quest/report iteration: every playable room once (base `LEVEL.rooms` then upper story rooms; host base never double-counted). Same as base-only view before storeys exist. |
+| `playable_rooms(LEVEL)` | New array of every playable room once (base + upper story, deduplicated). |
 | `story_rooms(LEVEL)` | Compatibility upper-story view (`upper_story_rooms`), not the base rooms; use `story_collection` for all stories. |
-| `links(LEVEL)` | Live `LEVEL.storeys.links` list or `{}` when missing; read-only view. |
+| `links(LEVEL)` | Live `LEVEL.storeys.links` list or `{}` when missing; read-only view (unchanged compatibility contract). |
+| `story_links(LEVEL)` | Unified array of story link refs: `LEVEL.storeys.links` plus `LEVEL.tak4_crossings` (deduplicated). |
+| `register_link(LEVEL, L)` | Idempotently adds normal connection semantics (`R1`/`R2`, `other_room`, `is_secret`, `is_locked`, `enabled`) and attaches `L` to story endpoint `conns` only; base rooms/`LEVEL.conns` untouched. |
+| `link_endpoints(L)` / `other_room(L,R)` | Read endpoint pair / other endpoint with normal room-connection semantics (`R1`/`R2` or `from`/`to`). |
+| `link_locked(L)` / `link_open(L,opts)` | Locked query / unlocked-open eligibility (excludes locked, secret and disabled links unless `opts.allow_locked`/`allow_secrets`/`lock_ok`/`goal_ok` allows). |
+| `each_link(LEVEL,callback)` / `all_links(LEVEL)` | Unified normal-link view: base `LEVEL.conns` (`"base"`) then story links (`"storey"`), deduplicated; pre-storey equals base-only view. |
+| `room_links(LEVEL,R)` | New array of incident normal links: `R.conns` plus any story link touching R (lets base hosts participate without mutating base conns). |
 | `is_story_room(R)` | `R.is_story_room == true` (upper story rooms set this; base story records use `story_index = 0`). |
+| `set_secret(R, on)` | Toggle story room `is_secret`/`secret` (and `tak4_budget.secret_room`); host untouched. |
+| `prepare_story_room(LEVEL,R,opts)` | Idempotently prepare story role flags, inherited host metadata (references/values only), extent/secret/flow, arc role/pressure and `tak4_budget` (see above). |
+| `prepare_level(LEVEL)` | Idempotent level preparation: sync collection, register/normalize all story links, prepare every upper story room. Called by `TAK4_VERTICAL.index`. |
 | `floor_of(R)` | `R.floor_h` (or nil). |
 | `exposure(LEVEL, R)` | Computes and stores `R.exposure` (`dirs` + `cell_dirs`) plus edge flags; see below. |
 | `classify_exposure(LEVEL, R, cell, dir, ctx_or_grid)` | Classify one story-cell border (`open`/`sky`/`yard`/nil) with explicit context/grid lookup; never global `SEEDS`/`SEED_W`/`SEED_H`. |
 | `refresh_room(LEVEL, R)` | For story rooms only: recompute exposure, `cell_count = #(R.cells or {})`, `svolume = cell_count`. |
 | `refresh_all(LEVEL)` | `refresh_room` for every `upper_story_rooms(LEVEL)` entry. |
-| `queue_links(LEVEL, reach, changed_ref)` | Fixed-point (max 16 passes) reachability propagation over `LEVEL.storeys.links` using `L.from`/`L.to`; if either endpoint is in `reach`, marks the other; sets `changed_ref.changed = true` when any change occurs. Links are treated as unlocked room-to-room edges (no lock filtering). Nil-safe when level/storeys/links/reach is missing. |
+| `queue_links(LEVEL, reach, changed_ref, opts)` | Fixed-point (max 16 passes) reachability propagation over `story_links(LEVEL)` using normal endpoints; if either endpoint is in `reach`, marks the other; sets `changed_ref.changed = true` when any change occurs. Unlocked/open links only by default (locked/secret/disabled excluded); `opts.allow_locked`/`allow_secrets`/`lock_ok`/`goal_ok` opt in as needed. Nil-safe when level/reach is missing or no story links exist. |
 
 ### Exposure semantics
 
@@ -832,7 +908,10 @@ changing existing field meanings.
 | Seed pointer | `S:base_area()` / `S:set_base_area(A)` (legacy `S.area` alias) | `S.z_spans` + `S:storey_at(z)` / `TAK4_VERTICAL.space_at(...)` |
 | Elevation queries | Ground only | Explicit `z`; use `space.room` / `cell.room` for identity |
 | Room iteration | `LEVEL.rooms` (`TAK4_ROOMS.each_base`) | Canonical `LEVEL.story_rooms` via `upper_story_rooms` (`TAK4_ROOMS.each_story`); deprecated `LEVEL.storeys.rooms` view |
-| Gameplay/quest loop | Full parity today | Shared record shape, not yet in `LEVEL.rooms`; parity migration deferred |
+| Unified iteration | `TAK4_ROOMS.each_playable`/`playable_rooms` = base + upper story rooms once, no host double count; pre-storey equals base-only |
+| Story gameplay metadata/budget | Base rooms keep existing budgets/stats (unchanged in D1) | Ordinary role flags, inherited theme/zone/main_tex, secret flags, arc/pressure and `tak4_budget` (D1 metadata; D2 executes placement) |
+| Story links | Base `LEVEL.conns`/`R.conns` ownership unchanged | Normal `R1`/`R2`/`other_room`/`kind` links attached to story `conns`; base host sees incidents via `TAK4_ROOMS.room_links`; unified `all_links`/`story_links`; locked links gated |
+| Gameplay/quest loop | Full parity today; pre-build stays base-only | Story rooms/links participate in post-build reachability/layout/arc/interest/balance reporting; actual entity placement/dressing waits for D2 story-local spots |
 
 When changing any of these records, update this document,
 `scripts/types_4TAK.lua` and the relevant standalone tests together.

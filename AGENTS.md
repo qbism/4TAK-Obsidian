@@ -35,7 +35,7 @@ doc before editing.
 | `scripts/obsidian.lua` | Import manifest and generator startup. Scripts are loaded with `gui.import` in order into one shared global environment; there is no `require`. |
 | `scripts/seed.lua`, `area.lua`, `room.lua`, `connect.lua` | Seed grid, areas/chunks/edges, base room class, connections, floor/ceiling heights and room layout. |
 | `scripts/grower.lua`, `shapes.lua`, `cave.lua`, `layout.lua`, `render.lua` | Horizontal growth, cave/terrain generation, decoration/placement, geometry rendering and streets. |
-| `scripts/vertical_4TAK.lua` | `TAK4_VERTICAL` z-space index, `base_area()`/`area_at(z)`/`space_at(z)`/`storey_at(z)` ownership queries, and the `TAK4_ROOMS` unified `LEVEL.story_rooms` collection, base/storey iteration, links and exposure facade. |
+| `scripts/vertical_4TAK.lua` | `TAK4_VERTICAL` z-space index, `base_area()`/`area_at(z)`/`space_at(z)`/`storey_at(z)` ownership queries, and the `TAK4_ROOMS` unified `LEVEL.story_rooms` collection, playable/base/storey iteration, normal story-link views/semantics, story metadata/budgets and exposure facade. |
 | `scripts/types_4TAK.lua` | Documentation-only LuaCATS/EmmyLua record annotations mirroring `docs/4TAK-data-contracts.md`; comments only, not imported at runtime. |
 | `scripts/mezzanine.lua`, `storeys_4TAK.lua` | Legacy mezzanine pass, storey towers, galleries, stairs, bridges and crossings. |
 | `scripts/nav_4TAK.lua`, `machinery_4TAK.lua`, `facility_4TAK.lua` | Navigation/flood/progression, freight and machinery, facility themes/props/routes. |
@@ -70,7 +70,8 @@ streams. Main order in `scripts/level.lua` and `scripts/room.lua`:
    5. `TAK4_FACILITY.connect`, `TAK4_FACILITY.plan_routes`;
    6. `Mezzanine_build_all` (plans upper growth and bridges, constructs towers,
       builds bridges, then legacy mezzanines), `TAK4_STOREYS.cross`,
-      `TAK4_VERTICAL.index`;
+      `TAK4_VERTICAL.index` (which normalizes story links, prepares story
+      metadata/`tak4_budget` and syncs arc roles when present);
    7. decoration pass 2, scenic vistas, room borders, plain walls, cage rails,
       corners and `level_layout_finished` hook;
    8. render properties/chunks/sky regions/areas (including story chunks
@@ -126,13 +127,21 @@ before `TAK4_VERTICAL.index` use span lookup/fallback in `vertical_4TAK.lua`.
   `LEVEL.storeys.rooms`; keeps stable `STOREY_ROOM_N` name/id
   (`id = #graph.rooms + 1`), `level` (1-based compat), `story_index`, `cells`
   (`sx,sy,sz,room,floor_h,ceil_h,slab_owner,roof_owner,area,seed`), `host`,
-  `tower`; some are gallery annexes (`annex=true`). They share the
-  ROOM_CLASS record shape/metatable where safe but are not yet in
-  `LEVEL.rooms` for gameplay/quest iteration.
+  `tower`; role flags `story_role`/`room_role` (`entry`/`wing`/`annex`/
+  `gallery`), gallery annexes (`annex=true`), inherited theme/zone/quest/
+  main_tex/materials (host never mutated), own extent/secret support, arc
+  role/pressure and normal `tak4_budget` ceilings (D1 metadata; D2 executes
+  placement with story-local spots). They share the ROOM_CLASS record
+  shape/metatable but are not in `LEVEL.rooms`; unified gameplay/report/quest
+  loops use `TAK4_ROOMS.each_playable`/`playable_rooms` when storeys exist.
 - **LEVEL.storeys** - `rooms` (deprecated upper-only compatibility view),
-  `links` (stair, door, bridge, crossing) and `towers`. `LEVEL.mezzanines` is
-  the legacy single-room platform list. `LEVEL.tak4_crossings` holds raised
-  room crossings.
+  `links` (stair, door, bridge, crossing) and `towers`. Link records keep
+  existing fields and gain normal connection semantics (`R1`/`R2`,
+  `other_room`, kinds, lock/eligibility flags); they attach to story-room
+  `conns` only (base conns/ownership and pre-build graph never rewritten; base
+  hosts see incidents via `TAK4_ROOMS.room_links`). `LEVEL.mezzanines` is the
+  legacy single-room platform list. `LEVEL.tak4_crossings` holds raised room
+  crossings.
 - **TAK4_STORY_CONTEXT** (in `story_context_4TAK.lua`, also
   `TAK4_ROOMS.render_context`) - explicit story/base renderer-prefab context:
   grid lookup, cells, signed story index/ground datum, materials, area view,
@@ -142,15 +151,22 @@ before `TAK4_VERTICAL.index` use span lookup/fallback in `vertical_4TAK.lua`.
   `TAK4_GEOMETRY.slab`/`build_walls` plus exposed-edge window prefabs and
   192-wide door arch frames via shared `Fab_pick`/`Fabricate` (stage B2).
   Base rooms keep their existing window/prefab path and RNG stream. Story
-  prefab parity is architectural only; gameplay/quest budgets remain stage D
-  and below-ground stories remain deferred.
+  prefab parity is architectural only. Stage D1 landed the story-room
+  gameplay/quest graph foundation (unified playable iteration, ordinary
+  story metadata/roles/secrets, `tak4_budget` ceilings, normal link semantics
+  and report integration); stage D2 still executes actual items/monsters/
+  encounters/secrets/prefab dressing with story-local spots, and below-ground
+  stories (stage C) remain deferred.
 - **TAK4_FACILITY** - room profiles/fixtures/movers/routes; recorded fixtures
   and movers include `z1..z2` bounds plus XY extents.
 - **TAK4_ROOMS** (in `vertical_4TAK.lua`) - canonical story collection sync
   (`sync_story_collection`, `story_collection`), upper-story view
-  (`upper_story_rooms`), room iteration, ownership/story-field helpers,
-  exposure refresh and window-eligibility facade for migrating story rooms to
-  parity.
+  (`upper_story_rooms`), unified playable/base/story room iteration
+  (`each_playable`/`playable_rooms`), normal story-link views and semantics
+  (`story_links`/`all_links`/`room_links`/`register_link`/`queue_links`),
+  ownership/story-field helpers, story metadata/budget preparation
+  (`prepare_story_room`/`prepare_level`), exposure refresh and
+  window-eligibility facade.
 
 Ownership rules:
 
@@ -203,6 +219,7 @@ lua tools/4TAKbrush/test_vertical.lua
 lua tools/4TAKbrush/test_bridges.lua
 lua tools/4TAKbrush/test_city.lua
 lua tools/4TAKbrush/test_story_context.lua
+lua tools/4TAKbrush/test_story_gameplay.lua
 
 # Multi-seed sweep / compile in the template scratch runner
 .\tools\seed_sweep.ps1 -Seeds Deanship -Compile

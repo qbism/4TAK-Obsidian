@@ -102,7 +102,12 @@ that the final layout does not contain. The route is for the dedicated
 server probe in `tools/traversal/test.ps1`; use the BSP from that export.
 For blocked routes, compare `NAV WARNING:` sample coordinates and
 `NAVBRIDGE` failures to actual pickup origins and surrounding solids.
-See [vertical test instructions](../../docs/4TAK-vertical-design.md).
+The checker also validates upper-gallery cells/doors/roofs and stair
+bridges (via `4TAK annex:` and `z2=/stair=` fields); add `--bridge` for
+the bridge fixture assertions, including withheld-key reachability. The
+scratch `stair_bridge_fixture.lua` supplies a Deanship stair bridge test.
+See [vertical test instructions](../../docs/4TAK-vertical-testing.md) for
+commands, fixture injection and the full fixture catalog.
 
 ### Rotating-brush checks (in the generator, no standalone script)
 

@@ -688,7 +688,9 @@ function Mezzanine_build(LEVEL, SEEDS, R, info)
   for sy = info.ry1, info.ry2 do
     local S = SEEDS[sx][sy]
 
-    local lower_z1 = info.previous and zb or S.floor_h or A.floor_h
+    local lower_z1 = info.previous and zb or
+      (info.kind=="storey" and S.area~=A) and zb or
+      S.floor_h or A.floor_h
 
     if not S:z_span_free(lower_z1, info.top) then
       gui.printf("MEZZANINE: no room to stack on seed (%d,%d): %s\n",
@@ -1258,6 +1260,7 @@ function Mezzanine_build_all(LEVEL, SEEDS)
 
   local tower_hosts = {}
   local selected = tower_candidates
+  TAK4_STOREYS.plan_upper_growth(LEVEL,SEEDS,selected,mez_seed_usable)
   local bridges = TAK4_STOREYS.plan_bridges(LEVEL,SEEDS,selected)
   for _,c in ipairs(selected) do
     local R,plan = c.room,c.plan

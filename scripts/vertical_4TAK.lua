@@ -136,3 +136,122 @@ end
 function SEED_CLASS.area_at(S,z)
   return resolve_area(S,z,S:space_at(z))
 end
+
+-- Unified room view. Base rooms remain ROOM_CLASS records in LEVEL.rooms;
+-- storey/gallery rooms live in LEVEL.storeys.rooms and carry the same
+-- minimal room-facing surface (env, theme, size, story elevation, budgets).
+TAK4_ROOMS = TAK4_ROOMS or {}
+
+function TAK4_ROOMS.each(LEVEL, callback)
+  for _,R in ipairs(LEVEL.rooms or {}) do callback(R,"base") end
+  if LEVEL.storeys and LEVEL.storeys.rooms then
+    for _,R in ipairs(LEVEL.storeys.rooms) do callback(R,"storey") end
+  end
+end
+
+function TAK4_ROOMS.all(LEVEL)
+  local out={}
+  TAK4_ROOMS.each(LEVEL,function(R) table.insert(out,R) end)
+  return out
+end
+
+function TAK4_ROOMS.story_rooms(LEVEL)
+  return LEVEL.storeys and LEVEL.storeys.rooms or {}
+end
+
+function TAK4_ROOMS.is_story_room(R)
+  return R and R.is_story_room == true
+end
+
+-- Classify room boundary edges at the room's own floor elevation.
+-- A neighbouring cell may be open air/atrium, an outdoor yard/park, sky,
+-- or another storey room at the same level. These tags let any story use
+-- window/overlook prefabs without checking whether it is story one.
+function TAK4_ROOMS.exposure(LEVEL,R)
+  if not R or not R.cells then return {dirs={},has_open=false,has_yard=false,has_sky=false} end
+  local z=R.floor_h
+  local dirs={}
+  local priority={open=1,sky=2,yard=3}
+  local function mark(dir,kind)
+    local old=dirs[dir]
+    if not old or priority[kind]>priority[old] then dirs[dir]=kind end
+  end
+  for _,cell in ipairs(R.cells) do
+    local S=cell.seed
+    if S then
+      for _,dir in ipairs({2,4,6,8}) do
+        local dx,dy=geom.delta(dir)
+        local col=SEEDS and SEEDS[S.sx+dx]
+        local N=col and col[S.sy+dy]
+        local kind
+        if not N then
+          kind="sky"
+        else
+          local occupied=(N.storey_at and N:storey_at(z))
+          if not occupied or occupied.room~=R then
+            local B=N:base_area()
+            if not B or B.mode=="void" or B.mode=="scenic" then
+              kind="open"
+            elseif B.mode=="nature" or (B.room and B.room.is_cave) then
+              kind="open"
+            elseif B.is_outdoor or (B.room and (B.room.is_outdoor or B.room.is_park)) then
+              kind="yard"
+            elseif not B:is_closed_to_sky() or B.ceil_mat=="_SKY" then
+              kind="sky"
+            elseif B.mode=="floor" and B.floor_h and B.ceil_h and
+                   B.ceil_h >= z + 128 then
+              -- Open hall/atrium volume or another storey's airspace.
+              kind="open"
+            end
+          end
+        end
+        if kind then mark(dir,kind) end
+      end
+    end
+  end
+  local has_open,has_yard,has_sky=false,false,false
+  for _,kind in pairs(dirs) do
+    if kind=="yard" then has_yard=true end
+    if kind=="sky" then has_sky=true end
+    if kind=="open" or kind=="sky" then has_open=true end
+  end
+  R.exposure={dirs=dirs,has_open=has_open,has_yard=has_yard,has_sky=has_sky}
+  R.has_open_edges=has_open
+  R.has_yard_edges=has_yard
+  R.has_sky_edges=has_sky
+  return R.exposure
+end
+
+function TAK4_ROOMS.refresh_room(LEVEL,R)
+  if not TAK4_ROOMS.is_story_room(R) then return end
+  TAK4_ROOMS.exposure(LEVEL,R)
+  R.cell_count=#(R.cells or {})
+  R.svolume=R.cell_count
+end
+
+function TAK4_ROOMS.refresh_all(LEVEL)
+  for _,R in ipairs(TAK4_ROOMS.story_rooms(LEVEL)) do
+    TAK4_ROOMS.refresh_room(LEVEL,R)
+  end
+end
+
+-- Room-facing helpers for systems that need to treat all stories alike.
+function TAK4_ROOMS.floor_of(R) return R and R.floor_h end
+
+function TAK4_ROOMS.queue_links(LEVEL,reach,changed_ref)
+  -- Story links are unlocked room-to-room links. Used by post-build quest
+  -- validation or diagnostics; pre-build callers have no storeys yet.
+  if not (LEVEL.storeys and LEVEL.storeys.links) then return end
+  for _=1,16 do
+    local changed=false
+    for _,L in ipairs(LEVEL.storeys.links) do
+      local a,b=L.from,L.to
+      if a and b and reach then
+        if reach[a] and not reach[b] then reach[b]=true; changed=true end
+        if reach[b] and not reach[a] then reach[a]=true; changed=true end
+      end
+    end
+    if not changed then break end
+    if changed_ref then changed_ref.changed=true end
+  end
+end

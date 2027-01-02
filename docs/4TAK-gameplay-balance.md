@@ -21,17 +21,23 @@ prefab entities, so they can differ from the generator's internal totals.
 
 | Exported entities | Before | After |
 | --- | ---: | ---: |
-| Solo Easy / Normal / Hard | 379 / 380 / 24 | 182 / 224 / 268 |
-| Co-op only, all skills combined | 164 | 110 |
-| Health | 262 | 29 |
-| Armor | 291 | 25 |
-| Ammo | 229 | 192 |
-| Weapons / distinct types | 4 / 2 | 11 / 9 |
+| Solo Easy / Normal / Hard | 379 / 380 / 24 | 172 / 217 / 263 |
+| Co-op only, all skills combined | 164 | 104 |
+| Health | 262 | 31 |
+| Armor | 291 | 21 |
+| Ammo | 229 | 174 |
+| Weapons / distinct types | 4 / 2 | 10 / 9 |
 
 The old Hard count reflects inverted exclusions. The baseline also
 included invalid `monster_beserk` entities and land-based flippers. These
-are source counts, not live enemies or measured player damage. All eleven
-new weapon origins tested clear of world solids with floor support below.
+are source counts, not live enemies or measured player damage. The ten
+new weapon origins match the plan and tested clear of world solids with
+floor support below. Doom's inherited reward table also leaked `saw` and
+`berserk`; `saw` remapped to `weapon_bfg`, producing an unplanned extra BFG.
+`TAK4.NICE_ITEMS` now lists native 4TAK rewards (armor, powerups and the
+equipment pack), so map reward entities and the generator's statistics
+agree.
+
 The generator still warns about low health and ammo under its global
 monster-HP ratios. Those ratios combine unlike ammo types; playtesting
 should check actual supplies through key fights before further tuning.

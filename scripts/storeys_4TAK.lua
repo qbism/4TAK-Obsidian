@@ -26,7 +26,7 @@ function V.place_key(LEVEL,nodes,upper,tiers,keys,required,nearest)
           for id,M in pairs(upper) do
             local N = nodes[id]
             if N.storey and tiers[id]==tiers[old] and not M.room.is_secret
-               and clear(M,N) then
+               and not M.room.annex and clear(M,N) then
               local score = N.storey.level*1000 + (M.room.quest==R.quest and 500 or 0)
                             + (M.entry~=N.storey and 200 or 0)
                             + math.min(N.x-M.x1,M.x2-N.x,N.y-M.y1,M.y2-N.y)
@@ -67,6 +67,125 @@ end
 function SEED_CLASS.storey_at(S, z)
   local span = S:z_span_at(z)
   return span and span.cell or nil
+end
+
+function V.floor_count(plan)
+  local available = math.min(plan.top-plan.base,V.height(plan.base))
+  return plan.turn and math.floor((available+V.slab)/V.pitch) or 2
+end
+
+-- An upper gallery can grow behind a two-room core. It spans the full
+-- core width so doors from both core rooms open into it and form a loop.
+function V.annex_rect(plan)
+  if not plan.wing then return nil end
+  local r={core_rx1=plan.rx1,core_ry1=plan.ry1,
+           core_rx2=plan.rx2,core_ry2=plan.ry2,
+           rx1=plan.rx1,ry1=plan.ry1,rx2=plan.rx2,ry2=plan.ry2}
+  if plan.dir==2 then r.ry2=r.ry2+2
+  elseif plan.dir==8 then r.ry1=r.ry1-2
+  elseif plan.dir==4 then r.rx2=r.rx2+2
+  elseif plan.dir==6 then r.rx1=r.rx1-2
+  else return nil end
+  if plan.dir==2 then
+    r.ax1,r.ay1,r.ax2,r.ay2 = r.core_rx1,r.core_ry2+1,r.core_rx2,r.ry2
+  elseif plan.dir==8 then
+    r.ax1,r.ay1,r.ax2,r.ay2 = r.core_rx1,r.ry1,r.core_rx2,r.core_ry1-1
+  elseif plan.dir==4 then
+    r.ax1,r.ay1,r.ax2,r.ay2 = r.core_rx2+1,r.core_ry1,r.rx2,r.core_ry2
+  else
+    r.ax1,r.ay1,r.ax2,r.ay2 = r.rx1,r.core_ry1,r.core_rx1-1,r.core_ry2
+  end
+  return r
+end
+
+function V.expanded_bounds(plan,level)
+  local r=V.annex_rect(plan)
+  if r and plan.annex_levels and plan.annex_levels[level] then
+    return r.rx1,r.ry1,r.rx2,r.ry2
+  end
+  return plan.rx1,plan.ry1,plan.rx2,plan.ry2
+end
+
+local function annex_cell_ok(S,plan,upper,hosts,comp)
+  if not S or S.is_dead or S.diagonal or S.top then return false end
+  local A=S.area
+  if not A then return false end
+  local CK=S.chunk
+  if CK then
+    if CK.kind~="floor" or CK.is_bossy then return false end
+    if CK.content and CK.content~="NOTHING" then return false end
+    local CEIL=CK.ceil_above
+    if CEIL and CEIL.content and CEIL.content~="NOTHING" then return false end
+  end
+  if A==plan.A then return true end
+  -- Growth beyond the host is allowed only above an adjacent roof in the
+  -- same unlocked component: the gallery slab must clear its ceiling shell.
+  local R=A.room
+  if not R or hosts[R] then return false end
+  if not comp or not comp[plan.A.room] or comp[R]~=comp[plan.A.room] then
+    return false
+  end
+  if A.mode~="floor" or not A.floor_h or not A.ceil_h or
+     not A:is_closed_to_sky() then return false end
+  if R.is_dead or R.is_outdoor or R.is_cave or R.is_park or R.is_secret or
+     R.is_start or R.is_exit or R.is_hallway then return false end
+  local top=math.max(A.ceil_h,A.ceil_group and A.ceil_group.h or A.ceil_h)
+  return upper - V.slab >= top + 32
+end
+
+function V.plan_upper_growth(LEVEL,SEEDS,selected,usable)
+  local claims={}
+  local hosts={}
+  local comp=TAK4_FACILITY.unlocked_components(LEVEL)
+  for _,c in ipairs(selected) do hosts[c.room]=true end
+  for _,c in ipairs(selected) do
+    local plan=c.plan
+    plan.floors=V.floor_count(plan)
+    plan.annex_levels={}
+    local r=V.annex_rect(plan)
+    local reason="no-wing"
+    if r then
+      local cell_bad=0
+      for level=1,plan.floors-1 do
+        local upper=plan.base+level*V.pitch
+        local roof=(level<plan.floors-1) and (upper+V.pitch-V.slab) or plan.top
+        local z2=roof+((level<plan.floors-1) and V.slab or 0)
+        local z1=(level==1) and plan.base or (upper-V.slab)
+        local ok=true
+        for sx=r.ax1,r.ax2 do
+          for sy=r.ay1,r.ay2 do
+            local S=SEEDS[sx] and SEEDS[sx][sy]
+            if not annex_cell_ok(S,plan,upper,hosts,comp) or not S:z_span_free(z1,z2) then
+              ok=false; cell_bad=cell_bad+1
+            end
+          end
+        end
+        if ok then plan.annex_levels[level]=true end
+      end
+      reason = cell_bad>0 and ("cells-busy:"..cell_bad) or "ok"
+    end
+    plan.annex_reason=reason
+    local got={}
+    for level=1,plan.floors-1 do
+      if plan.annex_levels[level] then table.insert(got,tostring(level)) end
+    end
+    gui.printf("4TAK upper growth: host=%s seeds=%d core=%d,%d..%d,%d back=%d %s levels=%s\n",
+      plan.A.room and plan.A.room.name or "?", #(plan.A.seeds or {}),
+      plan.rx1,plan.ry1,plan.rx2,plan.ry2,10-plan.dir,reason,table.concat(got,","))
+    for level=1,plan.floors-1 do
+      local upper=plan.base+level*V.pitch
+      local roof=(level<plan.floors-1) and (upper+V.pitch-V.slab) or plan.top
+      local rx1,ry1,rx2,ry2=V.expanded_bounds(plan,level)
+      for sx=rx1,rx2 do
+        for sy=ry1,ry2 do
+          local S=SEEDS[sx][sy]
+          claims[S]=claims[S] or {}
+          table.insert(claims[S],{z1=upper-V.slab,z2=roof})
+        end
+      end
+    end
+  end
+  LEVEL.tak4_tower_claims=claims
 end
 
 -- Grow from a two-cell landing. In local coordinates u runs across
@@ -123,16 +242,29 @@ function V.find(SEEDS, A, usable, planned_top)
         end
         local a,b = cell(math.min(0,wing or 0),-1),cell(math.max(0,wing or 0)+1,0)
         local p,q = cell(0,0),cell(1,0)
-        return { A=A, base=base, top=top, rise=V.pitch, kind="storey",
+        local item = { A=A, base=base, top=top, rise=V.pitch, kind="storey",
           dir=dir, exits={[dir]=exits}, wing=wing, turn=turn,
           score=turn and 16 or wing and 8 or 4,
           rx1=math.min(a.sx,b.sx), rx2=math.max(a.sx,b.sx),
           ry1=math.min(a.sy,b.sy), ry2=math.max(a.sy,b.sy),
           center=dx==0 and (p.mid_x+q.mid_x)/2 or (p.mid_y+q.mid_y)/2 }
+        if item.wing then
+          local r=V.annex_rect(item)
+          local ok=true
+          for sx=r.ax1,r.ax2 do
+            for sy=r.ay1,r.ay2 do
+              local S=SEEDS[sx] and SEEDS[sx][sy]
+              if not annex_cell_ok(S,item,base+V.pitch,{},nil) then ok=false end
+            end
+          end
+          if ok then item.score=item.score+4; item.annex_site=true end
+        end
+        return item
       end
       local plan = candidate()
       if plan and (not best or plan.score > best.score) then best=plan end
-      if best and (best.turn or (best.wing and top-base < 3*V.pitch-V.slab)) then return best end
+      if best and best.annex_site and
+         (best.turn or (best.wing and top-base < 3*V.pitch-V.slab)) then return best end
     end
   end
   return best
@@ -174,6 +306,12 @@ end
 function V.build(LEVEL, SEEDS, plate, plan, material)
   local A = plan.A
   local lower, upper, roof = plan.base, plate.floor_h, plan.top
+  local core_rx1 = plan.core_rx1 or plan.rx1
+  local core_ry1 = plan.core_ry1 or plan.ry1
+  local core_rx2 = plan.core_rx2 or plan.rx2
+  local core_ry2 = plan.core_ry2 or plan.ry2
+  local C1,C2 = SEEDS[core_rx1][core_ry1],SEEDS[core_rx2][core_ry2]
+  local cx,cy,cX,cY = C1.x1,C1.y1,C2.x2,C2.y2
   local x,y,X,Y = plate.x1,plate.y1,plate.x2,plate.y2
   local across_x = plan.dir == 2 or plan.dir == 8
   local mid = across_x and (x+X)/2 or (y+Y)/2
@@ -193,7 +331,10 @@ function V.build(LEVEL, SEEDS, plate, plan, material)
   end
   local entry = new_room()
   local wing = plan.wing and new_room()
+  local annex_room = plan.annex and new_room()
+  if annex_room then annex_room.annex = true end
   plate.name,plate.entry = "STOREY_"..plate.id,entry
+  local cell_room = {}
   local function register(S,sz,owner,ceiling)
     local floor = upper + (sz-level)*V.pitch
     local cell = {sx=S.sx, sy=S.sy, sz=sz, room=owner, floor_h=floor,
@@ -206,13 +347,38 @@ function V.build(LEVEL, SEEDS, plate, plan, material)
   for sx=plan.rx1,plan.rx2 do
     for sy=plan.ry1,plan.ry2 do
       local S = SEEDS[sx][sy]
+      local in_core = sx>=core_rx1 and sx<=core_rx2 and sy>=core_ry1 and sy<=core_ry2
       local room = entry
-      if wing and (axis(S.mid_x,S.mid_y)-mid)*(plan.center-mid)<0 then room=wing end
-      if level == 1 then register(S,0,A.room,plate.slab_bottom) end
+      if not in_core and annex_room then
+        room = annex_room
+      elseif wing and (axis(S.mid_x,S.mid_y)-mid)*(plan.center-mid)<0 then
+        room = wing
+      end
+      cell_room[S] = room
+      if level == 1 and S.area == A then
+        register(S,0,A.room,plate.slab_bottom)
+      end
       S:add_z_span({z1=plate.slab_bottom,z2=upper,kind="slab",owner=room,name=room.name})
       table.insert(room.cells,register(S,level,room,roof))
       table.insert(plate.seeds,S)
       S.must_walk = true
+    end
+  end
+  local ax1,ay1,ax2,ay2
+  if annex_room then
+    if plan.dir==2 then ax1,ay1,ax2,ay2 = cx,cY,cX,Y
+    elseif plan.dir==8 then ax1,ay1,ax2,ay2 = cx,y,cX,cy
+    elseif plan.dir==4 then ax1,ay1,ax2,ay2 = cX,cy,X,cY
+    else ax1,ay1,ax2,ay2 = x,cy,cx,cY end
+    if not plan.is_top and not plan.annex_above then
+      for _,cell in ipairs(annex_room.cells) do
+        local S = cell.seed
+        S:add_z_span({z1=roof,z2=roof+V.slab,kind="slab",
+                      owner=annex_room,name=annex_room.name.." roof"})
+      end
+      local T = Trans.box_transform(ax1,ay1,ax2,ay2,roof,2)
+      T.fitted_z = V.slab
+      TAK4_GEOMETRY.slab(LEVEL,T,material,A.floor_mat or material,A.ceil_mat or material)
     end
   end
   plate.room_at = function(px,py)
@@ -243,7 +409,11 @@ function V.build(LEVEL, SEEDS, plate, plan, material)
   -- Inset wall centrelines by half the backing depth. The common wall
   -- builder cuts complementary miters. The divider ends at the inside face.
   local walls = {}
-  local openings = plan.openings and plan.openings[plan.level] or {}
+  local openings = {}
+  for _,op in ipairs(plan.openings and plan.openings[plan.level] or {}) do
+    table.insert(openings,op)
+  end
+  local door_ops = {}
   local function wall_run(dir,line,a,b,z1,z2)
     if b<=a or z2<=z1 then return end
     table.insert(walls,{dir=dir,outside=line,u1=a,u2=b,z1=z1,z2=z2,
@@ -287,16 +457,52 @@ function V.build(LEVEL, SEEDS, plate, plan, material)
   side(8,Y-8,x+8,X-8)
   side(4,x+8,y+8,Y-8)
   side(6,X-8,y+8,Y-8)
+  plate.doors = {}
+  local function add_door(from,to,dir,line,center)
+    local door = {kind="door",from=from,to=to,width=192,
+                  center=center,line=line,dir=dir,floor_h=upper}
+    table.insert(plate.doors,door)
+    table.insert(graph.links,door)
+    if tower then table.insert(tower.links,door) end
+    return door
+  end
   if wing then
     local dir = across_x and 4 or 2
-    local a,b = across_x and y or x, across_x and Y or X
+    local a,b = across_x and cy or cx, across_x and cY or cX
     local center = (a+b)/2
     wall(dir,mid,a+16,center-96)
     wall(dir,mid,center+96,b-16)
-    plate.door = {kind="door",from=entry,to=wing,width=192,
-                  center=center,line=mid,dir=dir,floor_h=upper}
-    table.insert(graph.links,plate.door)
-    if tower then table.insert(tower.links,plate.door) end
+    plate.door = add_door(entry,wing,dir,mid,center)
+  end
+  if annex_room then
+    local back = 10-plan.dir
+    local line, u1,u2 = 0,0,0
+    if back==2 then line,u1,u2 = cy+8,cx+8,cX-8
+    elseif back==8 then line,u1,u2 = cY-8,cx+8,cX-8
+    elseif back==4 then line,u1,u2 = cx+8,cy+8,cY-8
+    else line,u1,u2 = cX-8,cy+8,cY-8 end
+    local baseU = (back==2 or back==8) and cx or cy
+    local centers = {baseU+128,baseU+384}
+    for _,center in ipairs(centers) do
+      table.insert(openings,{dir=back,line=line,u1=center-96,u2=center+96})
+      door_ops[#door_ops+1] = {center=center}
+    end
+    wall(back,line,u1,u2)
+    for _,c in ipairs(centers) do
+      local px,py,qx,qy
+      if back==2 then px,py,qx,qy = c,cy+64,c,cy-64
+      elseif back==8 then px,py,qx,qy = c,cY-64,c,cY+64
+      elseif back==4 then px,py,qx,qy = cx+64,c,cx-64,c
+      else px,py,qx,qy = cX-64,c,cX+64,c end
+      local S1 = Seed_from_coord(px,py,SEEDS)
+      local S2 = Seed_from_coord(qx,qy,SEEDS)
+      local from = cell_room[S1] or S1:storey_at(upper).room
+      local to = cell_room[S2] or S2:storey_at(upper).room
+      add_door(from,to,back,line,c)
+    end
+    gui.printf("4TAK annex: tower=%d level=%d room=%s xy=%d,%d..%d,%d core=%d,%d..%d,%d floor=%d roof=%d doors=%d\n",
+      tower and tower.id or 0,level,annex_room.name,ax1,ay1,ax2,ay2,
+      cx,cy,cX,cY,upper,roof,#centers)
   end
   TAK4_GEOMETRY.build_walls(LEVEL,A,walls)
   gui.printf("4TAK storeys: %s -> %s%s grid=128x128x192 xy=%d,%d..%d,%d floors=%d/%d clear=%d/%d stair=%d tower=%d\n",
@@ -321,55 +527,77 @@ function V.plan_bridges(LEVEL,SEEDS,selected)
   end
   local function try_pair(cA,cB)
     local function attempt(axis,A,B)
-      local ax1,ay1,ax2,ay2 = plate_bounds(A.plan)
-      local bx1,by1,bx2,by2 = plate_bounds(B.plan)
-      local Ad1,Ad2,Au1,Au2 = axis=="x" and ax1 or ay1, axis=="x" and ax2 or ay2,
-        axis=="x" and ay1 or ax1, axis=="x" and ay2 or ax2
-      local Bd1,Bd2,Bu1,Bu2 = axis=="x" and bx1 or by1, axis=="x" and bx2 or by2,
-        axis=="x" and by1 or bx1, axis=="x" and by2 or bx2
-      -- A shared wall is not a bridge: require at least one deck cell.
-      if Ad2 >= Bd1 then return nil end
-      local lo,hi = math.max(Au1,Bu1),math.min(Au2,Bu2)
-      if hi-lo < 256 then return nil end
-      local Aexit,Bexit = axis=="x" and 6 or 8, axis=="x" and 4 or 2
-      if Aexit == A.plan.dir or Bexit == B.plan.dir then return end
       local function seed_at(d,uu)
         local x,y = axis=="x" and d or uu, axis=="x" and uu or d
         return Seed_from_coord(x,y,SEEDS)
       end
+      local Aexit,Bexit = axis=="x" and 6 or 8, axis=="x" and 4 or 2
+      if Aexit == A.plan.dir or Bexit == B.plan.dir then return end
+      local function level_bounds(plan,level)
+        local rx1,ry1,rx2,ry2 = V.expanded_bounds(plan,level)
+        local S1,S2 = SEEDS[rx1][ry1],SEEDS[rx2][ry2]
+        return S1.x1,S1.y1,S2.x2,S2.y2
+      end
+      local function axis_bounds(x1,y1,x2,y2)
+        if axis=="x" then return x1,x2,y1,y2 end
+        return y1,y2,x1,x2
+      end
       local floorsA,floorsB = floor_count(A.plan),floor_count(B.plan)
-      local zA,la_chosen,lb_chosen
-      for la=floorsA-1,1,-1 do
+      local stories = {}
+      for la=1,floorsA-1 do
         local za = A.plan.base + la*V.pitch
-        for lb=1,floorsB-1 do
-          if B.plan.base + lb*V.pitch == za and
-             za+144 <= A.plan.A.ceil_h and za+144 <= B.plan.A.ceil_h then
-            zA,la_chosen,lb_chosen = za,la,lb
-            break
+        if za+144 <= A.plan.A.ceil_h then
+          local ax1,ay1,ax2,ay2 = level_bounds(A.plan,la)
+          local Ad1,Ad2,Au1,Au2 = axis_bounds(ax1,ay1,ax2,ay2)
+          for lb=1,floorsB-1 do
+            local zb = B.plan.base + lb*V.pitch
+            local dz = math.abs(za-zb)
+            if zb+144 <= B.plan.A.ceil_h then
+              local bx1,by1,bx2,by2 = level_bounds(B.plan,lb)
+              local Bd1,Bd2,Bu1,Bu2 = axis_bounds(bx1,by1,bx2,by2)
+              local lo,hi = math.max(Au1,Bu1),math.min(Au2,Bu2)
+              local spanLen = Bd1-Ad2
+              if Ad2 < Bd1 and hi-lo >= 256 and
+                 (dz == 0 or (dz % 16 == 0 and dz <= V.pitch and
+                  spanLen >= dz/16*24 + 96)) then
+                table.insert(stories,{za=za,zb=zb,la=la,lb=lb,dz=dz,flat=dz==0,
+                  Ad1=Ad1,Ad2=Ad2,Au1=Au1,Au2=Au2,
+                  Bd1=Bd1,Bd2=Bd2,Bu1=Bu1,Bu2=Bu2,lo=lo,hi=hi})
+              end
+            end
           end
         end
-        if zA then break end
       end
-      if not zA then return nil end
+      table.sort(stories,function(p,q)
+        if p.flat ~= q.flat then return p.flat end
+        if p.dz ~= q.dz then return p.dz < q.dz end
+        if p.za ~= q.za then return p.za > q.za end
+        return p.lb < q.lb
+      end)
       -- Both lanes must cross the same host boundary exactly once.
       -- Independent towers in one hall have no host wall to cut.
       local shared = A.plan.A == B.plan.A
-      -- Include the arrival cells so an existing door cannot be erased.
-      local function corridor(u)
+      local function corridor(p,u,zLo,zHi)
         local boundary,cells = nil,{}
         for _,off in ipairs({-64,64}) do
           local previous,split
-          for d=Ad2-64,Bd1+64,128 do
+          for d=p.Ad2-64,p.Bd1+64,128 do
             local S = seed_at(d,u+off)
             if not S or S.diagonal or S.top or S.is_dead or S.must_walk or
                S.tak4_route_open or S:z_span_count()>0 then return end
-            local area = S:area_at(zA)
-            if not area or (S.ceil_h or area.ceil_h or 0)<zA+144 then return end
+            local area = S:area_at(zLo)
+            if not area or (S.ceil_h or area.ceil_h or 0)<zHi+144 then return end
             if not shared and area==B.plan.A and not split then split=d-64 end
             if area~=(split and B.plan.A or A.plan.A) then return end
             if previous and (previous.edge[Aexit] or S.edge[Bexit]) then return end
             previous = S
-            if d>Ad2 and d<Bd1 then
+            if d>p.Ad2 and d<p.Bd1 then
+              local cl = LEVEL.tak4_tower_claims and LEVEL.tak4_tower_claims[S]
+              if cl then
+                for _,v in ipairs(cl) do
+                  if v.z1 < zHi+160 and zLo-V.slab < v.z2 then return end
+                end
+              end
               local C = S.chunk
               if C and (C.kind~="floor" or C.is_bossy or
                  (C.content and C.content~="NOTHING") or
@@ -378,28 +606,34 @@ function V.plan_bridges(LEVEL,SEEDS,selected)
               table.insert(cells,S)
             end
           end
-          if not shared and (not split or split<Ad2 or split>Bd1 or (boundary and split~=boundary)) then return end
+          if not shared and (not split or split<p.Ad2 or split>p.Bd1 or (boundary and split~=boundary)) then return end
           boundary=split
         end
         return boundary,cells
       end
-      local u,boundary,cells
-      for center=lo+128,hi-128,128 do
-        -- Avoid a room divider at the mouth of the bridge.
-        if (Au2-Au1==256 or center~=(Au1+Au2)/2) and
-           (Bu2-Bu1==256 or center~=(Bu1+Bu2)/2) then
-          boundary,cells = corridor(center)
-          if cells then u=center ; break end
+      local chosen,u,boundary,cells
+      for _,st in ipairs(stories) do
+        local zLo,zHi = math.min(st.za,st.zb),math.max(st.za,st.zb)
+        for center=st.lo+128,st.hi-128,128 do
+          -- Avoid a room divider at the mouth of the bridge.
+          if (st.Au2-st.Au1==256 or center~=(st.Au1+st.Au2)/2) and
+             (st.Bu2-st.Bu1==256 or center~=(st.Bu1+st.Bu2)/2) then
+            local bd,cs = corridor(st,center,zLo,zHi)
+            if cs then chosen,u,boundary,cells = st,center,bd,cs ; break end
+          end
         end
+        if cells then break end
       end
       if not cells then return end
-      local acell = seed_at(Ad2-32,u)
-      local bcell = seed_at(Bd1+32,u)
+      local p = chosen
+      local zA,la_chosen,lb_chosen = chosen.za,chosen.la,chosen.lb
+      local acell = seed_at(p.Ad2-32,u)
+      local bcell = seed_at(p.Bd1+32,u)
       if not (acell and bcell) then return nil end
-      local Aline = Aexit==6 and Ad2-8 or Aexit==4 and Ad1+8
-        or Aexit==8 and Ad2-8 or Ad1+8
-      local Bline = Bexit==6 and Bd2-8 or Bexit==4 and Bd1+8
-        or Bexit==8 and Bd2-8 or Bd1+8
+      local Aline = Aexit==6 and p.Ad2-8 or Aexit==4 and p.Ad1+8
+        or Aexit==8 and p.Ad2-8 or p.Ad1+8
+      local Bline = Bexit==6 and p.Bd2-8 or Bexit==4 and p.Bd1+8
+        or Bexit==8 and p.Bd2-8 or p.Bd1+8
       A.plan.openings = A.plan.openings or {}
       A.plan.openings[la_chosen] = A.plan.openings[la_chosen] or {}
       table.insert(A.plan.openings[la_chosen],{dir=Aexit,line=Aline,u1=u-96,u2=u+96})
@@ -407,8 +641,9 @@ function V.plan_bridges(LEVEL,SEEDS,selected)
       B.plan.openings[lb_chosen] = B.plan.openings[lb_chosen] or {}
       table.insert(B.plan.openings[lb_chosen],{dir=Bexit,line=Bline,u1=u-96,u2=u+96})
       return {
-        kind="bridge", axis=axis, d1=Ad2, d2=Bd1, boundary=boundary, u=u, cells=cells,
-        z=zA, from_level=la_chosen, to_level=lb_chosen,
+        kind="bridge", axis=axis, d1=p.Ad2, d2=p.Bd1, boundary=boundary, u=u, cells=cells,
+        z=zA, z2=chosen.zb, stair=not chosen.flat,
+        from_level=la_chosen, to_level=lb_chosen,
         from_plan=A.plan, to_plan=B.plan,
         from_host=A.plan.A.room, to_host=B.plan.A.room,
         from_exit=Aexit, to_exit=Bexit,
@@ -468,7 +703,7 @@ function V.build_bridges(LEVEL,SEEDS,bridges)
   for _,b in ipairs(bridges) do
     local from_tower,to_tower = find_tower(b.from_plan),find_tower(b.to_plan)
     local from_room = from_tower and room_for(from_tower,b.z,b.from_cell)
-    local to_room = to_tower and room_for(to_tower,b.z,b.to_cell)
+    local to_room = to_tower and room_for(to_tower,b.z2 or b.z,b.to_cell)
     assert(from_room and to_room,"planned tower bridge missing its landing")
     do
       b.id = #graph.bridges+1
@@ -476,11 +711,13 @@ function V.build_bridges(LEVEL,SEEDS,bridges)
       table.insert(graph.bridges,b)
       table.insert(graph.links,b)
       local axis,u,z,bd = b.axis,b.u,b.z,b.boundary
+      local zLo,zHi = math.min(b.z,b.z2 or b.z),math.max(b.z,b.z2 or b.z)
       for _,S in ipairs(b.cells) do
         S.must_walk=true
-        S:add_z_span({kind="bridge",owner=b,z1=z-V.slab,z2=z+144,
-                      floor_h=z,area=S:base_area(),name="tower bridge"})
+        S:add_z_span({kind="bridge",owner=b,z1=zLo-V.slab,z2=zHi+144,
+                      floor_h=zLo,area=S:base_area(),name="tower bridge"})
       end
+      local z=z -- keep local for flat geometry compatibility
       local function seed_at(d,uu)
         local x,y = axis=="x" and d or uu, axis=="x" and uu or d
         return Seed_from_coord(x,y,SEEDS)
@@ -509,41 +746,87 @@ function V.build_bridges(LEVEL,SEEDS,bridges)
         T.fitted_z = z2-z1
         TAK4_GEOMETRY.slab(LEVEL,T,w or wall,f or wall,c or wall)
       end
-      box(b.d1,b.d2,u-112,u+112,z-48,z,wall,floor,ceil)
-      box(b.d1,b.d2,u-112,u+112,z+144,z+160,wall,ceil,ceil)
-      box(b.d1,b.d2,u-112,u-96,z,z+144,wall,wall,wall)
-      box(b.d1,b.d2,u+96,u+112,z,z+144,wall,wall,wall)
-      if bd then
-        local base_lo = math.min(b.areaA.floor_h,b.areaB.floor_h)
-        local roof_hi = math.max(b.areaA.ceil_h,b.areaB.ceil_h)
-        box(bd-8,bd+8,u-128,u+128,base_lo,z-48,wall,ceil,wall)
-        box(bd-8,bd+8,u-128,u+128,z+160,roof_hi,wall,ceil,wall)
-        box(bd-8,bd+8,u-128,u-112,z-48,z+160,wall,wall,wall)
-        box(bd-8,bd+8,u+112,u+128,z-48,z+160,wall,wall,wall)
-      end
-      b.path = {}
-      -- Sample deck centres; a probe exactly on a slab seam can miss
-      -- both solids. The nearest storey nodes provide the landing links.
-      for d=b.d1+64,b.d2-64,128 do
-        local x,y = axis=="x" and d or u, axis=="x" and u or d
-        table.insert(b.path,{x=x,y=y,z=z})
-      end
-      local function endpoint(d,uu)
+      local z2 = b.z2 or z
+      local zLo,zHi = math.min(z,z2),math.max(z,z2)
+      local bottom = zLo-48
+      local function point_xy(d,uu)
         if axis=="x" then return d,uu end
         return uu,d
       end
-      local ax,ay = endpoint(b.d1-64,u)
-      local bx,by = endpoint(b.d2+64,u)
+      b.path = {}
+      if not b.stair then
+        box(b.d1,b.d2,u-112,u+112,z-48,z,wall,floor,ceil)
+        box(b.d1,b.d2,u-112,u+112,z+144,z+160,wall,ceil,ceil)
+        box(b.d1,b.d2,u-112,u-96,z,z+144,wall,wall,wall)
+        box(b.d1,b.d2,u+96,u+112,z,z+144,wall,wall,wall)
+        -- Sample deck centres; a probe exactly on a slab seam can miss
+        -- both solids. The nearest storey nodes provide the landing links.
+        for d=b.d1+64,b.d2-64,128 do
+          local x,y = point_xy(d,u)
+          table.insert(b.path,{x=x,y=y,z=z})
+        end
+      else
+        local steps=math.floor((zHi-zLo)/16)
+        local run=steps*24
+        local slack=(b.d2-b.d1)-run
+        local landA=math.floor(slack/2)
+        local landB=slack-landA
+        local up=(z2>z) and 1 or -1
+        local dLow=(up==1) and b.d1 or b.d2
+        local function D(t) return dLow+up*t end
+        local function seg(t1,t2)
+          local p,q=D(t1),D(t2)
+          return math.min(p,q),math.max(p,q)
+        end
+        local a0,a1=seg(0,landA)
+        box(a0,a1,u-112,u+112,bottom,zLo,wall,floor,ceil)
+        for i=1,steps do
+          local s0,s1=seg(landA+(i-1)*24,landA+i*24)
+          box(s0,s1,u-112,u+112,bottom,zLo+i*16,wall,floor,ceil)
+        end
+        local b0,b1=seg(landA+run,b.d2-b.d1)
+        box(b0,b1,u-112,u+112,bottom,zHi,wall,floor,ceil)
+        box(b.d1,b.d2,u-112,u-96,bottom,zHi+144,wall,wall,wall)
+        box(b.d1,b.d2,u+96,u+112,bottom,zHi+144,wall,wall,wall)
+        box(b.d1,b.d2,u-112,u+112,zHi+144,zHi+160,wall,ceil,ceil)
+        local asc={}
+        local L=b.d2-b.d1
+        local x,y=point_xy(D(24),u)
+        table.insert(asc,{x=x,y=y,z=zLo})
+        for i=1,steps do
+          x,y=point_xy(D(landA+(i-0.5)*24),u)
+          table.insert(asc,{x=x,y=y,z=zLo+i*16})
+        end
+        x,y=point_xy(D(L-24),u)
+        table.insert(asc,{x=x,y=y,z=zHi})
+        if up>0 then
+          b.path=asc
+        else
+          for i=#asc,1,-1 do table.insert(b.path,asc[i]) end
+        end
+      end
+      if bd then
+        local base_lo = math.min(b.areaA.floor_h,b.areaB.floor_h)
+        local roof_hi = math.max(b.areaA.ceil_h,b.areaB.ceil_h)
+        local top=zHi+160
+        box(bd-8,bd+8,u-128,u+128,base_lo,bottom,wall,ceil,wall)
+        box(bd-8,bd+8,u-128,u+128,top,roof_hi,wall,ceil,wall)
+        box(bd-8,bd+8,u-128,u-112,bottom,top,wall,wall,wall)
+        box(bd-8,bd+8,u+112,u+128,bottom,top,wall,wall,wall)
+      end
+      local ax,ay = point_xy(b.d1-64,u)
+      local bx,by = point_xy(b.d2+64,u)
       b.ax,b.ay,b.bx,b.by = ax,ay,bx,by
-      gui.printf("4TAK bridge: bridge=%d kind=tower-tower from=%s to=%s z=%d width=%d clear=%d axis=%s x1=%d y1=%d x2=%d y2=%d\n",
-        b.id,from_room.name,to_room.name,z,b.width,b.clear,axis,ax,ay,bx,by)
+      b.az,b.bz = z,z2
+      gui.printf("4TAK bridge: bridge=%d kind=tower-tower from=%s to=%s z=%d width=%d clear=%d axis=%s x1=%d y1=%d x2=%d y2=%d z2=%d stair=%d\n",
+        b.id,from_room.name,to_room.name,z,b.width,b.clear,axis,ax,ay,bx,by,
+        z2,b.stair and 1 or 0)
     end
   end
 end
 
 function V.construct(LEVEL,SEEDS,host,plan)
-  local available = math.min(plan.top-plan.base,V.height(plan.base))
-  plan.floors = plan.turn and math.floor((available+V.slab)/V.pitch) or 2
+  plan.floors = V.floor_count(plan)
   local graph = LEVEL.storeys or {rooms={}, links={}, towers={}}
   graph.towers = graph.towers or {}
   LEVEL.storeys = graph
@@ -556,6 +839,13 @@ function V.construct(LEVEL,SEEDS,host,plan)
     local p = table.copy(plan)
     p.level,p.previous,p.extra,p.full_top,p.tower = level,previous,plan.turn,plan.top,tower
     p.base = plan.base+(level-1)*V.pitch
+    p.core_rx1,p.core_ry1,p.core_rx2,p.core_ry2 = plan.rx1,plan.ry1,plan.rx2,plan.ry2
+    p.annex = not not (plan.annex_levels and plan.annex_levels[level])
+    p.annex_above = not not (plan.annex_levels and plan.annex_levels[level+1])
+    p.is_top = level == plan.floors-1
+    if p.annex then
+      p.rx1,p.ry1,p.rx2,p.ry2 = V.expanded_bounds(plan,level)
+    end
     if level < plan.floors-1 then
       p.top = p.base+2*V.pitch-V.slab
     else
@@ -577,25 +867,49 @@ end
 -- Account for hull radius at the jambs, including diagonal links and
 -- placements whose centres lie just outside the divider brush.
 function V.clear(plate,x,y,radius)
-  local door = plate.door
-  if not door then return true end
-  local u,v = x,y
-  if door.dir == 2 then u,v = y,x end
-  return math.abs(u-door.line) >= 8+radius or
-         math.abs(v-door.center) <= door.width/2-radius
+  local doors = plate.doors or (plate.door and {plate.door})
+  if not doors or #doors == 0 then return true end
+  for _,door in ipairs(doors) do
+    local u,v = x,y
+    if door.dir == 2 or door.dir == 8 then u,v = y,x end
+    if math.abs(u-door.line) < 8+radius and
+       math.abs(v-door.center) > door.width/2-radius then return false end
+  end
+  return true
 end
 
 function V.link(plate,a,b)
-  local door = plate.door
-  if not door or a.storey == b.storey then return true end
+  local doors = plate.doors or (plate.door and {plate.door})
+  if not doors or #doors == 0 or a.storey == b.storey then return true end
   local dx,dy = b.x-a.x,b.y-a.y
-  local u,d = a.x,dx
-  if door.dir == 2 then u,d = a.y,dy end
-  if d == 0 then return false end
-  for _,offset in ipairs({-24,24}) do
-    local t = math.clamp(0,(door.line+offset-u)/d,1)
-    local v = door.dir == 2 and a.x+t*dx or a.y+t*dy
-    if math.abs(v-door.center)>door.width/2-16 then return false end
+  local groups = {}
+  for _,door in ipairs(doors) do
+    local horizontal = door.dir == 2 or door.dir == 8
+    local key = door.dir..":"..door.line
+    local g = groups[key]
+    if not g then g = {horizontal=horizontal,line=door.line,spans={}}
+      groups[key]=g end
+    table.insert(g.spans,{center=door.center,half=door.width/2})
+  end
+  for _,g in pairs(groups) do
+    local u,d = a.x,dx
+    local v0,dv = a.y,dy
+    if g.horizontal then u,d = a.y,dy; v0,dv = a.x,dx end
+    if d ~= 0 then
+      local entered = false
+      for _,off in ipairs({-24,24}) do
+        local t = (g.line+off-u)/d
+        if t >= 0 and t <= 1 then
+          entered = true
+          local v = v0+t*dv
+          local ok = false
+          for _,sp in ipairs(g.spans) do
+            if math.abs(v-sp.center) <= sp.half-16 then ok = true end
+          end
+          if not ok then return false end
+        end
+      end
+    end
   end
   return true
 end

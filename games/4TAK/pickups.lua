@@ -125,3 +125,16 @@ TAK4.PICKUPS.bullet_box = storage("bullets",60,40,2)
 TAK4.PICKUPS.shell_box  = storage("shells",60,40,2)
 TAK4.PICKUPS.rocket_box = storage("rockets",40,30,1)
 TAK4.PICKUPS.cell_pack  = storage("cells",40,30,1)
+
+-- Doom's NICE_ITEMS table is inherited through the bootstrap extension;
+-- its integer ids (notably Chainsaw -> 2005) would otherwise turn 4TAK
+-- reward items into stray weapons. Use only native 4TAK reward entities.
+TAK4.NICE_ITEMS =
+{
+  replace_all = true,
+}
+for _,name in ipairs({"green_armor","blue_armor","body_armor",
+                      "soul","invis","invul","quad","power_shield",
+                      "backpack","goggles","breather","enviro"}) do
+  TAK4.NICE_ITEMS[name] = table.copy(TAK4.PICKUPS[name])
+end

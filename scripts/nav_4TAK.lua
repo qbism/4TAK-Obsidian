@@ -1574,7 +1574,10 @@ function NavTAK4_build(LEVEL)
     local R, A = bridge.from.host, bridge.areaA
     for j,P in ipairs(bridge.path) do
       local id = add_node(P.x,P.y,P.z,R,A,0,"bridge:"..bridge.id..":"..j,true)
-      if not stand_ok(P.x,P.y,P.z) then valid=false end
+      if not stand_ok(P.x,P.y,P.z) then
+        valid=false
+        gui.printf("NAV: bridge %d bad point %d at %d,%d,%d\n",bridge.id,j,P.x,P.y,P.z)
+      end
       ids[j] = id
     end
     local ends = {}
@@ -1590,14 +1593,25 @@ function NavTAK4_build(LEVEL)
              and link_ok(ids[endid],id) then best,dist = id,d end
         end
       end
-      if best then ends[side] = best else valid=false end
+      if best then ends[side] = best else
+        valid=false
+        gui.printf("NAV: bridge %d missing landing %d at %d,%d,%d room=%s\n",
+          bridge.id,side,N.x,N.y,N.z,room.name)
+      end
     end
     local route = {}
     if ends[1] then table.insert(route,ends[1]) end
     for _,id in ipairs(ids) do table.insert(route,id) end
     if ends[2] then table.insert(route,ends[2]) end
     for i=2,#route do
-      if not link_ok(route[i-1],route[i]) then valid=false ; break end
+      local ok,why=segment_ok(nodes[route[i-1]],nodes[route[i]])
+      if not ok then
+        valid=false
+        local N1,N2=nodes[route[i-1]],nodes[route[i]]
+        gui.printf("NAV: bridge %d bad link %d %d,%d,%d -> %d,%d,%d %s\n",
+          bridge.id,i-1,N1.x,N1.y,N1.z,N2.x,N2.y,N2.z,tostring(why))
+        break
+      end
     end
     if valid then
       for i=2,#route do add_link(route[i-1],route[i],LINK_WALK,0) end

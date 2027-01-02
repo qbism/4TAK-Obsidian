@@ -564,8 +564,8 @@ function TAK4_MACHINERY.train_route(LEVEL, room, opts)
       for _, sd in ipairs(sides) do
         local col = opts.SEEDS and opts.SEEDS[S.sx + sd[1]]
         local N = type(col) == "table" and col[S.sy + sd[2]]
-        if type(N) == "table" and not route_set[N] and N.area and
-           N.area.mode == "floor" and N.area.room == S.area.room then
+        if type(N) == "table" and not route_set[N] and N:base_area() and
+           N:base_area().mode == "floor" and N:base_area().room == S:base_area().room then
           chosen = sd
           break
         end

@@ -1,0 +1,197 @@
+# 4TAK developer and agent guide
+
+Working map for this repository. Read this first, then the relevant focused
+doc before editing.
+
+## Read first
+
+- [4TAK overview](4TAK.md) - output features, UI, building/running, prefabs,
+  validation and known gaps.
+- [Vertical design](docs/4TAK-vertical-design.md) - ownership model, occupancy
+  contract and implemented storey/gallery/bridge/crossing rules.
+- [Vertical migration](docs/4TAK-vertical-migration.md) - current vertical
+  migration status, target model and next work.
+- [Vertical testing](docs/4TAK-vertical-testing.md) - commands, fixture catalog,
+  log markers and checkers.
+- [Vertical results](docs/4TAK-vertical-results.md) - historical verification
+  snapshots.
+- [Gameplay balance](docs/4TAK-gameplay-balance.md),
+  [city fixes](docs/4TAK-city-fixes.md) and other `docs/4TAK-*.md` topic notes.
+- [4TAKbrush tools](tools/4TAKbrush/README.md) - map parser and Node checkers.
+- `HANDOFF.md` is a local-only scratch handoff file (`.git/info/exclude`); do
+  not rely on it as the canonical project map.
+
+## Repository map
+
+| Path | Contents |
+| --- | --- |
+| `scripts/obsidian.lua` | Import manifest and generator startup. Scripts are loaded with `gui.import` in order into one shared global environment; there is no `require`. |
+| `scripts/seed.lua`, `area.lua`, `room.lua`, `connect.lua` | Seed grid, areas/chunks/edges, base room class, connections, floor/ceiling heights and room layout. |
+| `scripts/grower.lua`, `shapes.lua`, `cave.lua`, `layout.lua`, `render.lua` | Horizontal growth, cave/terrain generation, decoration/placement, geometry rendering and streets. |
+| `scripts/vertical_4TAK.lua` | z-space index, `base_area()`/`area_at(z)`/`space_at(z)` ownership queries and room-view helpers. |
+| `scripts/mezzanine.lua`, `storeys_4TAK.lua` | Legacy mezzanine pass, storey towers, galleries, stairs, bridges and crossings. |
+| `scripts/nav_4TAK.lua`, `machinery_4TAK.lua`, `facility_4TAK.lua` | Navigation/flood/progression, freight and machinery, facility themes/props/routes. |
+| `scripts/quest.lua`, `monster.lua`, `item.lua`, `arc_4TAK.lua`, `ambience_4TAK.lua` | Quests/reachability/layout metrics, encounter and pickup placement, encounter arc/interest, ambience. |
+| `scripts/level.lua` | Level lifecycle, `Level_build_it` stage order, retries, balance report. |
+| `scripts/geometry_4TAK.lua`, `prefab_4TAK.lua`, `prefab.lua` | Brush/geometry helpers and prefab definitions/selection. |
+| `games/4TAK/` | Game data: themes/materials, monsters/weapons/pickups, params, levels, prefabs/fabs, showcase. |
+| `source/` | C++ generator/export code (including `4TAK_map.cc`, checker headers). |
+| `tools/4TAKbrush/` | Node map checkers, Lua unit tests, Slice/Trench-style map inspection helpers and fixtures. |
+| `tools/traversal/` | Dedicated-server Pmove route replay. |
+| `tools/seed_sweep.ps1` | Scratch-runner seed sweep/compile harness. |
+| `tools/gen*.ps1`, `tools/genfabs.cjs`, etc. | Asset/prefab/gallery generators. Do not hand-edit generated outputs when a generator exists. |
+
+## Generation pipeline
+
+`Level_make_level` initializes a level and retries `Level_build_it` as needed.
+For 4TAK, stages are wrapped in `tak4_stage(name, fn)` deterministic RNG
+streams. Main order in `scripts/level.lua` and `scripts/room.lua`:
+
+1. **level-init** - `Level_init`.
+2. **topology** - `Area_create_rooms` (horizontal room graph, base areas).
+3. **quests** - `Quest_make_quests`; then `Quest_validate_reachability` and
+   `Quest_layout_metrics` gate hard failures (`runt` retry) and soft warnings.
+4. **rooms-and-architecture** - `Room_build_all`:
+   1. facades, important placement, indoor lighting, autodetail volume;
+   2. traps and `Layout_decorate_rooms` pass 1;
+   3. `TAK4_FACILITY.plan`, door textures/skies/doors/hallways;
+   4. `Room_floor_ceil_heights` (calls `Mezzanine_plan_height` for 4TAK before
+      ceilings/skies finalize) and `Room_set_sky_heights`;
+   5. `TAK4_FACILITY.connect`, `TAK4_FACILITY.plan_routes`;
+   6. `Mezzanine_build_all` (plans upper growth and bridges, constructs towers,
+      builds bridges, then legacy mezzanines), `TAK4_STOREYS.cross`,
+      `TAK4_VERTICAL.index`;
+   7. decoration pass 2, scenic vistas, room borders, plain walls, cage rails,
+      corners and `level_layout_finished` hook;
+   8. render properties/chunks/sky regions/areas;
+   9. `TAK4_FACILITY.install`, `Seed_validate_z_spans`, triggers and
+      `Render_determine_spots` (populates placement spots).
+5. **encounters** - `Monster_make_battles` (room battles, monster spots).
+6. **pickups** - `Item_add_pickups`.
+7. **upper-floor-gameplay** - `Mezzanine_place_gameplay_all` (legacy
+   mezzanine rewards/encounters; story/gallery parity is migrating).
+8. `Level_balance_report`, `Level_interest_report`, `TAK4_patch_floors`,
+   **navigation** - `NavTAK4_build`, then progression error check/reroll.
+
+All geometry and entities must be emitted before navigation; ownership queries
+before `TAK4_VERTICAL.index` use span lookup/fallback in `vertical_4TAK.lua`.
+
+## Data model and contracts
+
+- **SEED** - one 128x128 XY planning cell, optionally `.top` for diagonal
+  halves. `S:base_area()` / `S:set_base_area(A)` own the ground/base area;
+  `S.area` is a legacy compatibility alias being removed. `S.z_spans` is the
+  sorted non-overlapping `[z1,z2)` occupancy list (`add_z_span`, `z_span_free`,
+  `z_span_at`, `z_span_validate`).
+- **Elevation queries** - `S:area_at(z)` returns area ownership with base
+  fallback in gaps; it is not a clearance proof. `S:space_at(z)` /
+  `TAK4_VERTICAL.space_at(LEVEL,S,z)` returns an indexed interval; use
+  `space.room` for room identity because upper rooms share the host area.
+  `S:storey_at(z)` returns a story cell.
+- **AREA** - room-local floor/ceiling region with seeds, chunks, edges,
+  neighbors, `floor_h`/`ceil_h`, materials and room pointer. `E.area`,
+  `chunk.area` and `edge.area` are real area objects.
+- **ROOM** - base room record in `LEVEL.rooms`, created by `ROOM_CLASS.new`
+  with areas/seeds/conns/goals/stairs/spots/items/monsters/etc. `ROOM_CLASS`
+  methods (`get_env`, `total_conns`, ...) operate on base rooms.
+- **STOREY_ROOM_N** - room record in `LEVEL.storeys.rooms` with `cells`
+  (`sx,sy,sz,room,floor_h,ceil_h,area,seed`), `floor_h`, `ceil_h`, `host`,
+  `tower`, `level`; some are gallery annexes (`annex=true`). They are not yet
+  full `ROOM_CLASS` records for gameplay/quest iteration.
+- **LEVEL.storeys** - `rooms`, `links` (stair, door, bridge, crossing) and
+  `towers`. `LEVEL.mezzanines` is the legacy single-room platform list.
+  `LEVEL.tak4_crossings` holds raised room crossings.
+- **TAK4_FACILITY** - room profiles/fixtures/movers/routes; recorded fixtures
+  and movers include `z1..z2` bounds plus XY extents.
+- **TAK4_ROOMS** (in `vertical_4TAK.lua`) - centralized room iteration /
+  exposure facade for migrating story rooms to parity.
+
+Ownership rules:
+
+- Never convert base-only callers to `area_at()` arbitrarily; base shell,
+  sealing, roads, ground fixtures/routes and horizontal growth use
+  `:base_area()`.
+- Upper geometry uses explicit elevations/spans; do not infer elevation from
+  room number or "first story" special cases.
+- Growing upper wings must not modify the host room or ground-level graph.
+- Bridges are planned as a separate pass after upper growth; upper growth must
+  not require a bridge.
+- Respect locked/unlocked components, z-spans, chunks, diagonals, movers and
+  host ownership when placing/expanding.
+
+## Where to change what
+
+| Task | Start here |
+| --- | --- |
+| Stage order, retries, balance report | `scripts/level.lua` (`Level_build_it`, `Room_build_all` callers) |
+| Base room building/heights/skies/conns | `scripts/room.lua` (`ROOM_CLASS`, `Room_build_all`) |
+| Seed ownership/spans | `scripts/seed.lua`, `scripts/vertical_4TAK.lua` |
+| Storey towers/galleries/bridges/crossings | `scripts/storeys_4TAK.lua`, `scripts/mezzanine.lua` |
+| Vertical navigation/key relocation | `scripts/nav_4TAK.lua` (`NavTAK4_build`, `V.place_key`) |
+| Facility profiles, fixtures, routes, machinery | `scripts/facility_4TAK.lua`, `scripts/machinery_4TAK.lua` |
+| Walls/floors/ceilings/streets/lighting render | `scripts/render.lua`, `scripts/geometry_4TAK.lua` |
+| Themes/materials/prefabs | `games/4TAK/themes.lua`, `materials.lua`, `games/4TAK/fabs/`, `scripts/prefab*.lua` |
+| Monsters/items/encounter arc | `scripts/monster.lua`, `scripts/item.lua`, `scripts/arc_4TAK.lua`, `games/4TAK/{monsters,pickups,weapons}.lua` |
+| Quests/reachability/layout metrics | `scripts/quest.lua` |
+| Validation/checkers | `tools/4TAKbrush/*.js`, `source/4TAK_checks.h`, `scripts/nav_4TAK.lua` |
+| Exporter/map geometry | `source/4TAK_map.cc`, `source/4TAK_checks.h` |
+
+## Common commands
+
+From the repository root unless noted. See
+[vertical testing](docs/4TAK-vertical-testing.md) for fixture setup and
+checker flags.
+
+```powershell
+# Standalone Lua unit tests (Lua 5.4)
+lua tools/4TAKbrush/test_vertical.lua
+lua tools/4TAKbrush/test_bridges.lua
+lua tools/4TAKbrush/test_city.lua
+
+# Seed sweep / compile in a scratch runner (not the working tree)
+.\tools\seed_sweep.ps1 -Seeds Deanship -Compile
+
+# Export checks against the scratch runner's final map/log
+node tools/4TAKbrush/check_storeys.js "$r\leakcheck_build\maps\4TAK_01.map" "$r\LOGS.txt" --key "--route=$r\route.txt"
+node tools/4TAKbrush/check_balance.js "$r\leakcheck_build\maps\4TAK_01.map" --check
+node tools/4TAKbrush/check_portals.js "$r\leakcheck_build\maps\4TAK_01.map" "$r\LOGS.txt"
+
+# Dedicated-server movement replay of routes emitted by check_storeys.js
+.\tools\traversal\test.ps1 -Bsp "$r\leakcheck_build\maps\4TAK_01.bsp" -Route "$r\route.txt"
+
+# Regenerate storey prefab kit assets
+node tools/genfabs.cjs --storeys-only
+node tools/gen_4TAK_showcase.cjs
+```
+
+Check `leakcheck.status.txt` (`phase`, `check_errors`), the final attempt in
+`LOGS.txt` after the last `RETRYING MAP`, q2tool logs and `NAV WARNING:` /
+`4TAK CHECK:` lines when diagnosing failures.
+
+## Conventions and gotchas
+
+- **Shared global Lua environment**: add new scripts to `scripts/obsidian.lua`
+  imports in dependency order. Most module APIs are global tables/functions
+  (`TAK4_STOREYS`, `TAK4_VERTICAL`, `TAK4_FACILITY`, `ROOM_CLASS`, ...);
+  keep helpers `local` and prefer module-prefixed names over generic globals.
+- **Line endings**: repo files have mixed CRLF/LF, notably `render.lua`.
+  Preserve existing bytes/EOLs when editing; check with
+  `git -c core.whitespace=cr-at-eol diff --check`.
+- **Test fixtures stay out of production scripts**: append fixtures only in a
+  fresh scratch runner copy; use `tools/4TAKbrush/` for durable tests.
+- **Logs are contracts**: `check_storeys.js` and other checkers parse stable
+  prefixes (`4TAK storeys:`, `4TAK annex:`, `4TAK bridge:`, `4TAK crossing:`,
+  `4TAK upstairs key:`). Keep formatting compatible or update checkers/tests.
+- **Do not patch exported maps**: fix generator source/data/prefab assets and
+  re-export. Never hide progression failures; they are packaging-blocking.
+- **Generated/content assets**: prefabs/fabs, showcase catalog, geometry kit
+  and some Lua definitions have generator scripts in `tools/`. Edit the
+  source/generator, not generated outputs, unless the file is explicitly
+  authored source.
+- **4TAK-specific branches**: prefer `*_4TAK.lua` modules or hooks over
+  scattering new `GAME.format == "4TAK"` branches through generic legacy
+  code; migrate existing branches carefully when touching them.
+- **No npm install**: `tools/4TAKbrush` scripts use Node built-ins only.
+- **Determinism**: `seed_sweep.ps1 -Determinism` canonicalizes map line order
+  because Lua hash iteration can vary brush emission order while content must
+  not.

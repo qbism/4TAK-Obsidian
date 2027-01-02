@@ -172,19 +172,19 @@ function Render_edge(LEVEL, E, SEEDS, walls)
   local function pick_wall_prefab()
 
     local function check_area_state(S1, S2)
-      if not S2.area then return true end
+      if not S2:base_area() then return true end
 
-      if S1.area and S2.area then
-        if S1.area ~= S2.area then return true end
-        if S2.area.chunk then return true end
+      if S1:base_area() and S2:base_area() then
+        if S1:base_area() ~= S2:base_area() then return true end
+        if S2:base_area().chunk then return true end
       end
 
       return false
     end
 
     local function has_solid_back(S1, S2)
-      local A1 = S1.area
-      local A2 = S2.area
+      local A1 = S1:base_area()
+      local A2 = S2:base_area()
 
       -- no area at the back (edge of the map?)
       if not S2 then return true end
@@ -376,7 +376,7 @@ function Render_edge(LEVEL, E, SEEDS, walls)
 
 --gui.printf(dir.." DIRECTION\n")
 --gui.printf(S1.mid_x .. ", " .. S1.mid_y .. " -> " .. S2.mid_x .. ", " .. S2.mid_y .. "\n")
---gui.printf(S2.area.mode .. "\n")
+--gui.printf(S2:base_area().mode .. "\n")
 
       if has_solid_back(S1, S2) then
         reqs.solid_depth = 1
@@ -946,7 +946,7 @@ function Render_junction(LEVEL, A, S, dir, SEEDS, walls)
   if N == "NODIR" then return end
 
   -- create edge-lines for spot finding code
-  if N and N.area ~= A then
+  if N and N:base_area() ~= A then
     local x1,y1, x2,y2 = S:line_coords(dir)
 
     table.insert(A.side_edges, { x1=x1, y1=y1, x2=x2, y2=y2 })
@@ -965,9 +965,9 @@ function Render_junction(LEVEL, A, S, dir, SEEDS, walls)
   -- no continuous floor to continue; sealing those produced curb-like
   -- strips beside or above fluids.
   if S.tak4_crossing and S.tak4_crossing[dir] then return end
-  if GAME.format == "4TAK" and N and N.area and N.area ~= A
-  and A.mode == "floor" and N.area.mode == "floor"
-  and A.floor_h and N.area.floor_h and A.floor_h ~= N.area.floor_h
+  if GAME.format == "4TAK" and N and N:base_area() and N:base_area() ~= A
+  and A.mode == "floor" and N:base_area().mode == "floor"
+  and A.floor_h and N:base_area().floor_h and A.floor_h ~= N:base_area().floor_h
   and not (S.tak4_route_open and S.tak4_route_open[dir]) then
     -- The filler top sits at the lower area floor, below every walking
     -- surface, so nav traces are unaffected.
@@ -977,8 +977,8 @@ function Render_junction(LEVEL, A, S, dir, SEEDS, walls)
     -- neighbouring segments (area changes along the boundary)
     local sideA = math.max(A.floor_h, A.max_floor_h or A.floor_h,
                            S.floor_h or A.floor_h)
-    local sideB = math.max(N.area.floor_h, N.area.max_floor_h or N.area.floor_h,
-                           N.floor_h or N.area.floor_h)
+    local sideB = math.max(N:base_area().floor_h, N:base_area().max_floor_h or N:base_area().floor_h,
+                           N.floor_h or N:base_area().floor_h)
     if math.abs(sideA - sideB) <= 64 then
       local ztop = math.min(sideA, sideB)
       local bx1, by1, bx2, by2 = x1, y1, x2, y2
@@ -991,7 +991,7 @@ function Render_junction(LEVEL, A, S, dir, SEEDS, walls)
       end
       if bx1 > bx2 then bx1, bx2 = bx2, bx1 end
       if by1 > by2 then by1, by2 = by2, by1 end
-      local mat = A.floor_mat or N.area.floor_mat or "e1u1/floor3_1"
+      local mat = A.floor_mat or N:base_area().floor_mat or "e1u1/floor3_1"
       local zbot = ztop - 16
       local brush = brushlib.quad(bx1, by1, bx2, by2, zbot, ztop)
       brushlib.set_mat(LEVEL, brush, mat, mat)
@@ -1011,13 +1011,13 @@ function Render_junction(LEVEL, A, S, dir, SEEDS, walls)
 
 
   -- same area?  absolutely nothing needed
-  if N and N.area == A then return end
+  if N and N:base_area() == A then return end
 
-  -- find the junction (N.area may be NIL)
+  -- find the junction (N:base_area() may be NIL)
   local junc
 
-  if N and N.area then
-    junc = Junction_lookup(LEVEL, A, N.area)
+  if N and N:base_area() then
+    junc = Junction_lookup(LEVEL, A, N:base_area())
   else
     junc = Junction_lookup(LEVEL, A, "map_edge")
   end
@@ -1164,7 +1164,7 @@ function Render_corner(LEVEL, cx, cy)
   local function corner_vertical_bounds()
     local floor_z, ceil_z
     for _,S in ipairs(corner.seeds or {}) do
-      local A = S.area
+      local A = S:base_area()
       if A then
         local f = S.floor_h or A.floor_h
         local c = S.ceil_h or A.ceil_h or
@@ -1707,7 +1707,7 @@ stderrf("away = %s\n\n", string.bool(away))
 
   -- ungrouped liquid ceilings have no populated inner-points
   -- need to rebuild corners info based on neighbors
-  if where == "ceil" and S.area.mode == "liquid" then
+  if where == "ceil" and S:base_area().mode == "liquid" then
     if S.diagonal == 1 then
       p1, p3, p7, p9 = true, false, false, false
 
@@ -1723,7 +1723,7 @@ stderrf("away = %s\n\n", string.bool(away))
     else
 
       -- square seeds
-      local area = assert(S.area)
+      local area = assert(S:base_area())
 
       p1 = vertex_is_inner(S.sx,     S.sy,     area)
       p3 = vertex_is_inner(S.sx + 1, S.sy,     area)
@@ -1892,7 +1892,7 @@ function Render_void_area(LEVEL, A, S, SEEDS)
       consider_seed(col and col[VS.sy + d[2]])
     end
     if lo then
-      if VS.area and VS.area.mode == "chunk" then
+      if VS:base_area() and VS:base_area().mode == "chunk" then
         -- Whole-chunk seeds in a notch: cap with world floor/ceiling
         -- slabs and wall strips on edges facing other areas.
         -- (Junction walls and chunk-prefab caps there are eaten by
@@ -1915,13 +1915,13 @@ function Render_void_area(LEVEL, A, S, SEEDS)
           return type(N) == "table" and N or nil
         end
         local S = nseed(0, -1)
-        if not S or S.area ~= VS.area then quad(VS.x1, VS.y1 - 8, VS.x2, VS.y1 + 8, lo, shi) end
+        if not S or S:base_area() ~= VS:base_area() then quad(VS.x1, VS.y1 - 8, VS.x2, VS.y1 + 8, lo, shi) end
         local Nn = nseed(0, 1)
-        if not Nn or Nn.area ~= VS.area then quad(VS.x1, VS.y2 - 8, VS.x2, VS.y2 + 8, lo, shi) end
+        if not Nn or Nn:base_area() ~= VS:base_area() then quad(VS.x1, VS.y2 - 8, VS.x2, VS.y2 + 8, lo, shi) end
         local W = nseed(-1, 0)
-        if not W or W.area ~= VS.area then quad(VS.x1 - 8, VS.y1, VS.x1 + 8, VS.y2, lo, shi) end
+        if not W or W:base_area() ~= VS:base_area() then quad(VS.x1 - 8, VS.y1, VS.x1 + 8, VS.y2, lo, shi) end
         local E = nseed(1, 0)
-        if not E or E.area ~= VS.area then quad(VS.x2 - 8, VS.y1, VS.x2 + 8, VS.y2, lo, shi) end
+        if not E or E:base_area() ~= VS:base_area() then quad(VS.x2 - 8, VS.y1, VS.x2 + 8, VS.y2, lo, shi) end
         Trans.TRANSFORM = saved
       else
         local saved = Trans.TRANSFORM
@@ -1949,7 +1949,7 @@ function Render_void_area(LEVEL, A, S, SEEDS)
     end
     local function bounds(S)
       local bottom,top = math.huge,-math.huge
-      for _,area in ipairs(seed_areas[S] or {S.area}) do
+      for _,area in ipairs(seed_areas[S] or {S:base_area()}) do
         local floor = area.floor_h or S.floor_h or 0
         local ceiling = area._tak4_sky_region and area._tak4_sky_region.plane
                      or area.ceil_h or S.ceil_h or floor+256
@@ -1982,20 +1982,20 @@ function Render_void_area(LEVEL, A, S, SEEDS)
         for sy, S in pairs(col) do
           if type(S) == "table" and S.sx == sx and S.sy == sy and
              not S.is_dead then
-            if S.area and S.area.mode ~= "void" then
+            if S:base_area() and S:base_area().mode ~= "void" then
               local bot_z,top_z = bounds(S)
               -- Fill only missing parts of the ceiling at its own
               -- plane. The writer subtracts the fitted surfaces first.
               local roof = brushlib.quad(S.x1,S.y1,S.x2,S.y2,top_z,top_z+16)
               brushlib.set_kind(roof,"solid")
-              local mat = (S.area._tak4_sky_region or S.area.ceil_mat == "_SKY")
+              local mat = (S:base_area()._tak4_sky_region or S:base_area().ceil_mat == "_SKY")
                           and "_SKY" or "_DEFAULT"
               brushlib.set_mat(LEVEL,roof,mat,mat)
-              if mat == "_SKY" or not enclosed_cave(S.area) then roof[1].roof_fill = 1 end
+              if mat == "_SKY" or not enclosed_cave(S:base_area()) then roof[1].roof_fill = 1 end
               Trans.brush(roof)
               for _, d in ipairs({{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) do
                 local N = seed_at2(sx + d[1], sy + d[2])
-                local outer = not N or not N.area or N.area.mode == "void" or N.is_dead
+                local outer = not N or not N:base_area() or N:base_area().mode == "void" or N.is_dead
                 local low = bot_z
                 if not outer then
                   local _,adjacent = bounds(N)
@@ -2029,7 +2029,7 @@ function Render_floor(LEVEL, A, SEEDS)
 
   local function should_do_seed(S)
     assert(not S.is_dead)
-    assert(S.area == A)
+    assert(S:base_area() == A)
 
     if S.chunk then
       if S.chunk.occupy == "floor" then return false end
@@ -2089,7 +2089,7 @@ function Render_ceiling(LEVEL, A, SEEDS)
 
   local function should_do_seed(S)
     assert(not S.is_dead)
-    assert(S.area == A)
+    assert(S:base_area() == A)
 
     if S.chunk then
       if S.chunk.occupy == "ceil"  then return false end
@@ -2213,14 +2213,14 @@ function Render_chunk(LEVEL, chunk, SEEDS)
       if not Seed_valid(sx, sy) then break; end
 
       local N  = SEEDS[sx][sy]
-      local NR = N and N.area and N.area.room
+      local NR = N and N:base_area() and N:base_area().room
 
       if NR ~= R then break; end
 
       -- stop at closets and joiners too
-      if N.area.mode == "void" then break; end
+      if N:base_area().mode == "void" then break; end
 
-      local chunk = (N.area.mode == "chunk" and N.chunk)
+      local chunk = (N:base_area().mode == "chunk" and N.chunk)
 
       if chunk and chunk.kind == "closet" then break; end
       if chunk and chunk.kind == "joiner" then break; end
@@ -2228,10 +2228,10 @@ function Render_chunk(LEVEL, chunk, SEEDS)
       -- for diagonals, stop when either half is not the same room
       if N.top then
         N  = N.top
-        NR = N and N.area and N.area.room
+        NR = N and N:base_area() and N:base_area().room
 
         if NR ~= R then break; end
-        if N.area.mode == "void" then break; end
+        if N:base_area().mode == "void" then break; end
       end
 
       dist = dist + 1
@@ -2814,7 +2814,8 @@ chunk.goal.action = "S1_OpenDoor"  -- FIXME IT SHOULD BE SET WHEN JOINER IS REND
     if GAME.format == "4TAK" then
       local S = Seed_from_coord(chunk.mx,chunk.my,SEEDS)
       for _,span in ipairs(S.z_spans or {}) do
-        if span.kind == "crossing" or span.kind == "bridge" then return end
+        if span.kind == "crossing" or span.kind == "bridge" or
+           span.kind == "stair" then return end
       end
     end
     Ambient_push(chunk.area.lighting)
@@ -3805,14 +3806,12 @@ function Render_all_street_traffic(LEVEL, SEEDS)
 
     local distance = 0
 
-    local cur_area = seed.area
-    local S = {}
-    S.area = cur_area
-
+    local cur_area = seed:base_area()
+    local next_area = cur_area
     local gaining_distance = 1
 
-    while S.area == cur_area and S.area.mode == "floor" do
-      S = seed_from_nudge(seed,dir,gaining_distance)
+    while next_area == cur_area and next_area.mode == "floor" do
+      next_area = seed_from_nudge(seed,dir,gaining_distance):base_area()
       gaining_distance = gaining_distance + 1
       distance = distance + SEED_SIZE
     end
@@ -3952,7 +3951,7 @@ function Render_find_street_markings(LEVEL, SEEDS)
       for _,A in pairs(R.areas) do
         for _,S in pairs(A.seeds) do
           SEEDS[S.sx][S.sy] = S
-          if S.area.is_road and R.svolume > 48 then
+          if S:base_area().is_road and R.svolume > 48 then
             markable_seeds = markable_seeds + 1
           end
         end
@@ -3973,17 +3972,17 @@ function Render_find_street_markings(LEVEL, SEEDS)
       local distance_checked = 1
       local score = 0
 
-      if S.area.is_road and S.area.mode == "floor" then
+      if S:base_area().is_road and S:base_area().mode == "floor" then
         score = score + 1
       end
 
       -- check seeds from the pivot seed
       local S2 = seed_from_nudge(S,dir,-1)
 
-      if not S2.area.is_road then
+      if not S2:base_area().is_road then
         score = score + 1
-      elseif S2.area.is_road and
-      S.area.room.id ~= S2.area.room.id then
+      elseif S2:base_area().is_road and
+      S:base_area().room.id ~= S2:base_area().room.id then
         score = score + 1
       end
 
@@ -3992,17 +3991,17 @@ function Render_find_street_markings(LEVEL, SEEDS)
         S2 = seed_from_nudge(S,dir,distance_checked)
 
         if distance_checked < 4
-        and S2.area.is_road
-        and S2.area.room == S.area.room
-        and S2.area.mode == "floor" then
+        and S2:base_area().is_road
+        and S2:base_area().room == S:base_area().room
+        and S2:base_area().mode == "floor" then
           score = score + 1
         end
 
         if distance_checked == 4 then
-          if not S2.area.is_road then
+          if not S2:base_area().is_road then
             score = score + 1
-          elseif S2.area.is_road and
-          S.area.room.id ~= S2.area.room.id then
+          elseif S2:base_area().is_road and
+          S:base_area().room.id ~= S2:base_area().room.id then
             score = score + 1
           end
         end
@@ -4015,7 +4014,7 @@ function Render_find_street_markings(LEVEL, SEEDS)
       if score == 6 then
         local mark_x = S.x2
         local mark_y = S.y1
-        local mark_z = S.area.floor_h
+        local mark_z = S:base_area().floor_h
         local mark_dir = 2
         local mark_kind = "segment"
 
@@ -4034,16 +4033,16 @@ function Render_find_street_markings(LEVEL, SEEDS)
         if dir == 2 then
 
           S2 = seed_from_nudge(S,4,1)
-          if not S2.area.is_road or
-          S2.area.mode ~= "floor" or
-          S2.area.room ~= S.area.room then
+          if not S2:base_area().is_road or
+          S2:base_area().mode ~= "floor" or
+          S2:base_area().room ~= S:base_area().room then
             mark_kind = "dead_end"
           end
 
           S2 = seed_from_nudge(S,6,1)
-          if not S2.area.is_road or
-          S2.area.mode ~= "floor" or
-          S2.area.room ~= S.area.room then
+          if not S2:base_area().is_road or
+          S2:base_area().mode ~= "floor" or
+          S2:base_area().room ~= S:base_area().room then
             mark_kind = "dead_end"
           end
         end
@@ -4052,16 +4051,16 @@ function Render_find_street_markings(LEVEL, SEEDS)
         if dir == 6 then
 
           S2 = seed_from_nudge(S,8,1)
-          if not S2.area.is_road or
-          S2.area.mode ~= "floor" or
-          S2.area.room ~= S.area.room then
+          if not S2:base_area().is_road or
+          S2:base_area().mode ~= "floor" or
+          S2:base_area().room ~= S:base_area().room then
             mark_kind = "dead_end"
           end
 
           S2 = seed_from_nudge(S,2,1)
-          if not S2.area.is_road or
-          S2.area.mode ~= "floor" or
-          S2.area.room ~= S.area.room then
+          if not S2:base_area().is_road or
+          S2:base_area().mode ~= "floor" or
+          S2:base_area().room ~= S:base_area().room then
             mark_kind = "dead_end"
           end
         end
@@ -4104,8 +4103,8 @@ function Render_find_street_markings(LEVEL, SEEDS)
       x = 1
       repeat
         S = SEEDS[x][y]
-        if S.area and S.area.is_road
-        and S.area.room.svolume > 48
+        if S:base_area() and S:base_area().is_road
+        and S:base_area().room.svolume > 48
         and not S.diagonal then
           check_road_border(S, 2)
           check_road_border(S, 6)
@@ -4175,7 +4174,7 @@ function Render_establish_street_lanes(LEVEL, SEEDS)
       off_x = off_x - 32
     end
 
-    if not S.area.ceil_h then
+    if not S:base_area().ceil_h then
       return nil
     end
 
@@ -4184,12 +4183,12 @@ function Render_establish_street_lanes(LEVEL, SEEDS)
       ref_seed = S,
       x = off_x,
       y = off_y,
-      z = S.area.floor_h + 2,
-      height = S.area.ceil_h - 2,
+      z = S:base_area().floor_h + 2,
+      height = S:base_area().ceil_h - 2,
       dir = cur_dir
     }
 
-    local A = S.area
+    local A = S:base_area()
     if A.floor_group.sink then
       spot.floor_mat = A.floor_group.sink.mat
     else
@@ -4208,7 +4207,7 @@ function Render_establish_street_lanes(LEVEL, SEEDS)
     x = 1
     repeat
       S = SEEDS[x][y]
-      if S.area and S.area.is_road
+      if S:base_area() and S:base_area().is_road
       and not S.diagonal and S.lane_dir then
         local SPOT = get_viable_spot(S)
         if SPOT then
@@ -4265,8 +4264,8 @@ function Render_scenic_fabs(LEVEL, SEEDS)
 
           local S = SEEDS[new_x][new_y]
 
-          if not S.area then return end
-          if S.area and S.area ~= area then return end
+          if not S:base_area() then return end
+          if S:base_area() and S:base_area() ~= area then return end
           if S.depth and not table.empty(S.depth) then
             for _,dir_depth in pairs(S.depth) do
               if dir_depth > 16 then return end

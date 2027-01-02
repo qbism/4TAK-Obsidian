@@ -10,7 +10,13 @@ The static all-prefab walkthrough and its numbered index are under
 The texture category backlog and generic theme proposal are in
 [games/4TAK/textures/TODO.md](games/4TAK/textures/TODO.md).
 The vertical-layout stages and geometry contract are in
-[docs/4TAK-vertical-design.md](docs/4TAK-vertical-design.md).
+[docs/4TAK-vertical-design.md](docs/4TAK-vertical-design.md); current status,
+commands/fixtures and historical results are in
+[docs/4TAK-vertical-migration.md](docs/4TAK-vertical-migration.md),
+[docs/4TAK-vertical-testing.md](docs/4TAK-vertical-testing.md) and
+[docs/4TAK-vertical-results.md](docs/4TAK-vertical-results.md).
+For repository structure, pipeline order, contracts and common commands, see
+[AGENTS.md](AGENTS.md).
 Prefab-clearance curation and follow-up checks are tracked in
 [`docs/4TAK-prefab-curation.md`](docs/4TAK-prefab-curation.md).
 
@@ -80,7 +86,8 @@ height before stacking. A required key can move upstairs when its original
 location and the upper room first become reachable at the same stage of
 progression. Up to two separate raised crossings can join adjacent rooms in an
 unlocked quest region. See
-[vertical layout and traversal tests](docs/4TAK-vertical-design.md).
+[vertical layout and traversal tests](docs/4TAK-vertical-testing.md) and
+[vertical results](docs/4TAK-vertical-results.md).
 
 The kit borrows the template, fitting and environment conventions of the
 Doom beamed inset, fan and computer wall sets. The assets here are native

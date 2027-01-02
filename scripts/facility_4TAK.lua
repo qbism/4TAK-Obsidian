@@ -244,7 +244,7 @@ end
 
 local function landing(S,dir)
   if not S or S.top or S.diagonal or S.is_dead or S.must_walk or S.edge[dir] then return end
-  local A = S.area
+  local A = S:base_area()
   local R = A and A.room
   if not R or not R.tak4_layout or R.is_secret or R.is_exit or (R.is_start and R.tak4_returns == 0) or
      A.mode ~= "floor" or not A.floor_h or not A.ceil_h or A.ceil_h-A.floor_h < 128 then return end
@@ -271,7 +271,7 @@ function TAK4_FACILITY.connect(LEVEL,SEEDS)
           if landing(S,dir) ~= R then goto skip end
           local T = S:raw_neighbor(dir,1,SEEDS)
           local N = landing(T,10-dir)
-          if not N or N == R or A.floor_h ~= T.area.floor_h then goto skip end
+          if not N or N == R or A.floor_h ~= T:base_area().floor_h then goto skip end
           local path = open_path(R,N)
           if not path then goto skip end
           local score = #path*3 + R.tak4_flow.loop + N.tak4_flow.loop
@@ -369,21 +369,27 @@ function TAK4_FACILITY.record(LEVEL, fab)
   if fab.kind == "light" or fab.kind == "fixture" then
     for _,B in ipairs(fab.brushes) do
       local x,y,X,Y = brushlib.bbox(B)
-      table.insert(LEVEL.tak4_fixtures,{x=x,y=y,X=X,Y=Y})
+      local z1,z2 = brushlib.get_bottom_h(B),brushlib.get_top_h(B)
+      table.insert(LEVEL.tak4_fixtures,{x=x,y=y,X=X,Y=Y,z1=z1,z2=z2})
     end
     for _,E in ipairs(fab.entities) do
       if E.id == "light" then
-        table.insert(LEVEL.tak4_fixtures,{x=E.x,y=E.y,X=E.x,Y=E.y})
+        table.insert(LEVEL.tak4_fixtures,{x=E.x,y=E.y,X=E.x,Y=E.y,
+                                          z1=E.z,z2=E.z})
       end
     end
   end
   for _,E in ipairs(fab.entities) do
     if movers[E.id] and E.link_id then
       local x,y,X,Y = math.huge,math.huge,-math.huge,-math.huge
+      local mz1,mz2
       for _,B in ipairs(fab.brushes) do
         if B[1].link_entity == E.link_id then
           local a,b,c,d = brushlib.bbox(B)
           x,y,X,Y = math.min(x,a),math.min(y,b),math.max(X,c),math.max(Y,d)
+          local z1,z2 = brushlib.get_bottom_h(B),brushlib.get_top_h(B)
+          if z1 then mz1 = mz1 and math.min(mz1,z1) or z1 end
+          if z2 then mz2 = mz2 and math.max(mz2,z2) or z2 end
         end
       end
       if X > x then
@@ -404,14 +410,14 @@ function TAK4_FACILITY.record(LEVEL, fab)
         elseif E.id:find("^func_door") then
           x,y,X,Y = x-dx,y-dy,X+dx,Y+dy
         end
-        table.insert(LEVEL.tak4_motion,{x=x,y=y,X=X,Y=Y,id=E.id})
+        table.insert(LEVEL.tak4_motion,{x=x,y=y,X=X,Y=Y,z1=mz1,z2=mz2,id=E.id})
       end
     end
   end
 end
 
 local function clear(LEVEL,A,S)
-  if not S or S.area ~= A or S.is_dead or S.diagonal or S.top or
+  if not S or S:base_area() ~= A or S.is_dead or S.diagonal or S.top or
      S.must_walk or S:z_span_count() > 0 then return false end
   local C = S.chunk
   if C and (C.kind ~= "floor" or C.is_bossy or (C.content and C.content ~= "NOTHING")) then
@@ -455,7 +461,7 @@ local function yard_lighting(LEVEL,R,SEEDS)
       for _,dir in ipairs({2,4,6,8}) do
         local N = S:raw_neighbor(dir,1,SEEDS)
         local P = S:raw_neighbor(10-dir,1,SEEDS)
-        if (N and N.area == A) or not P or P.area ~= A then goto next_edge end
+        if (N and N:base_area() == A) or not P or P:base_area() ~= A then goto next_edge end
         local dx = dir == 4 and 1 or dir == 6 and -1 or 0
         local dy = dir == 2 and 1 or dir == 8 and -1 or 0
         local x,y = cx-32*dx,cy-32*dy
@@ -490,7 +496,7 @@ local function wall_runs(LEVEL, SEEDS, A)
   local runs = {}
   local function wall_side(S, dir)
     local N = S:raw_neighbor(dir, 1, SEEDS)
-    return (not N) or N.area ~= A
+    return (not N) or N:base_area() ~= A
   end
   local function scan(axis, groups, walldirs)
     for _, row in pairs(groups) do
@@ -570,7 +576,7 @@ local ROUTE_DIRS = {{1, 0, 4}, {-1, 0, 6}, {0, 1, 2}, {0, -1, 8}}
 
 local function route_seed_ok(S, min_clear)
   if not S or S.is_dead or S.diagonal or S.top then return false end
-  local A = S.area
+  local A = S:base_area()
   if not A or A.mode ~= "floor" or A.is_outdoor or A.is_cave or
      not A.floor_h or not A.ceil_h then return false end
   if A.ceil_h - A.floor_h < min_clear then return false end
@@ -625,7 +631,7 @@ local function plan_one_route(LEVEL, SEEDS, comp, opts)
     return type(N) == "table" and N or nil
   end
   local function role_of(S)
-    local R = S.area and S.area.room
+    local R = S:base_area() and S:base_area().room
     return R and R.tak4_plan and R.tak4_plan.name
   end
   -- Dijkstra over (seed, incoming dir) states, run per source seed:
@@ -679,9 +685,9 @@ local function plan_one_route(LEVEL, SEEDS, comp, opts)
           wst = wst.prev
         end
         if N and not revisit and not opts.reserved[N] and route_seed_ok(N, opts.min_clear) and
-           N.area.floor_h == S.area.floor_h then
-          local same_room = N.area.room == S.area.room
-          if same_room or comp[N.area.room] == comp[SRC.area.room] then
+           N:base_area().floor_h == S:base_area().floor_h then
+          local same_room = N:base_area().room == S:base_area().room
+          if same_room or comp[N:base_area().room] == comp[SRC:base_area().room] then
             local bends = cur.bends + ((cur.dir ~= 0 and cur.dir ~= d[3]) and 1 or 0)
             if bends <= opts.max_bends then
               add_state({S = N, dir = d[3],
@@ -703,7 +709,7 @@ local function plan_one_route(LEVEL, SEEDS, comp, opts)
     table.insert(seeds, 1, st.S)
     st = st.prev
   end
-  return {seeds = seeds, z = seeds[1].area.floor_h}
+  return {seeds = seeds, z = seeds[1]:base_area().floor_h}
 end
 
 local function route_corners(route)
@@ -720,9 +726,9 @@ end
 
 local function reserve_route(route, top, name)
   for _, S in ipairs(route.seeds) do
-    S:add_z_span({z1 = route.z, z2 = route.z + top, owner = S.area,
+    S:add_z_span({z1 = route.z, z2 = route.z + top, owner = S:base_area(),
                   kind = "machinery", name = name})
-    table.insert(S.area.room.solid_ents,
+    table.insert(S:base_area().room.solid_ents,
       {x = (S.x1 + S.x2) / 2, y = (S.y1 + S.y2) / 2, r = 64,
        z = route.z, h = top})
     S.tak4_route_open = S.tak4_route_open or {}
@@ -775,8 +781,8 @@ function TAK4_FACILITY.plan_routes(LEVEL, SEEDS)
     for _, i in ipairs(route_corners(train)) do stops[i] = true end
     local pois = {}
     for i, S in ipairs(train.seeds) do
-      if not stops[i] and S.area.room.svolume >= 20 then
-        pois[#pois + 1] = {i = i, pri = S.area.room.svolume}
+      if not stops[i] and S:base_area().room.svolume >= 20 then
+        pois[#pois + 1] = {i = i, pri = S:base_area().room.svolume}
       end
     end
     table.sort(pois, function(a, b) return a.pri > b.pri end)
@@ -792,8 +798,8 @@ function TAK4_FACILITY.plan_routes(LEVEL, SEEDS)
     for _, S in ipairs(train.seeds) do reserved[S] = true end
     LEVEL.tak4_routes.train = train
     gui.printf("4TAK train route: %d seeds, %d stops, rooms %s..%s\n",
-      #train.seeds, nstops, train.seeds[1].area.room.name,
-      train.seeds[#train.seeds].area.room.name)
+      #train.seeds, nstops, train.seeds[1]:base_area().room.name,
+      train.seeds[#train.seeds]:base_area().room.name)
   end
   local conv = plan_one_route(LEVEL, SEEDS, comp,
     {roles = {processing = true, power = true, freight = true,
@@ -803,8 +809,8 @@ function TAK4_FACILITY.plan_routes(LEVEL, SEEDS)
     reserve_route(conv, 64, "conveyor_route")
     LEVEL.tak4_routes.conveyor = conv
     gui.printf("4TAK conveyor route: %d seeds, rooms %s..%s\n",
-      #conv.seeds, conv.seeds[1].area.room.name,
-      conv.seeds[#conv.seeds].area.room.name)
+      #conv.seeds, conv.seeds[1]:base_area().room.name,
+      conv.seeds[#conv.seeds]:base_area().room.name)
   end
   if not LEVEL.tak4_routes.train and not LEVEL.tak4_routes.conveyor then
     gui.printf("4TAK routes: none qualified (train=%s conveyor=%s)\n",
@@ -821,7 +827,7 @@ local function install_machinery(LEVEL, SEEDS)
   -- single-room wall-run assemblies below are the fallback
   local routes = LEVEL.tak4_routes
   if routes and routes.train and not train_done then
-    TAK4_MACHINERY.train_route(LEVEL, routes.train.seeds[1].area.room,
+    TAK4_MACHINERY.train_route(LEVEL, routes.train.seeds[1]:base_area().room,
       {seeds = routes.train.seeds, z = routes.train.z,
        stops = routes.train.stops, SEEDS = SEEDS, speed = 80})
     train_done = true
@@ -829,7 +835,7 @@ local function install_machinery(LEVEL, SEEDS)
     gui.printf("4TAK train route installed: %d seeds\n", #routes.train.seeds)
   end
   if routes and routes.conveyor and not conv_done then
-    TAK4_MACHINERY.conveyor_route(LEVEL, routes.conveyor.seeds[1].area.room,
+    TAK4_MACHINERY.conveyor_route(LEVEL, routes.conveyor.seeds[1]:base_area().room,
       {seeds = routes.conveyor.seeds, z = routes.conveyor.z,
        width = 64, top = 32, speed = 100})
     conv_done = true
@@ -904,7 +910,7 @@ local function install_machinery(LEVEL, SEEDS)
           for _, dir in ipairs({2, 4, 6, 8}) do
             local N = S:raw_neighbor(dir, 1, SEEDS)
             local P = S:raw_neighbor(10 - dir, 1, SEEDS)
-            if (N and N.area == A) or not P or P.area ~= A then goto next_dir end
+            if (N and N:base_area() == A) or not P or P:base_area() ~= A then goto next_dir end
             local wdx = dir == 6 and 1 or dir == 4 and -1 or 0
             local wdy = dir == 8 and 1 or dir == 2 and -1 or 0
             local tx, ty = -wdy, wdx

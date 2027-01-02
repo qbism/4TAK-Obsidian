@@ -78,8 +78,12 @@ surface content during `Render_all_chunks`: guard-free perimeter trim/sink
 inlays, floor content prefabs (budgeted as one dressing slot and reserved as
 `_tak4_surface_rects`) and flush ceiling fixtures/lights selected through the
 shared bounded `TAK4_LIGHT` helper, all in isolated `tak4-story-surface:*`
-streams. The legacy `upper-floor-gameplay` pass keeps only non-storey
-mezzanines; storey plates are skipped.
+streams. Story door links emit shared `kind="door"` prefabs through the same
+`Fab_pick`/`Fabricate` path (frame + linked `func_door` leaf brush model,
+story skin/ceiling lintel, isolated RNG); the `4TAK story doors: doors=...
+secret=... arch_frames=...` summary is logged with the story summaries. The
+legacy `upper-floor-gameplay` pass keeps only non-storey mezzanines; storey
+plates are skipped.
 
 ---
 
@@ -332,7 +336,7 @@ annex. Names/ids stay stable: `name = STOREY_ROOM_<id>` and
 | `story_chunks` | yes | Story-local chunk context container: `{floor={}, ceil={}, liquid={}}`. Empty at creation, populated during construction by `TAK4_STORY_CONTEXT.populate` from the room's cells; never global `SEEDS` lookups. Base records keep it empty. |
 | `story_edges` | yes | Story-local edge context container keyed by direction then line: `{floor={}, ceil={}}` (`[dir][line] -> bucket`), populated during construction from cells/walls/openings/doors; base records keep it empty. |
 | `story_materials` | optional | Resolved `{wall,floor,ceil}` materials captured by the storey builder for shared story rendering. |
-| `story_shell` | optional | Entry-room structural shell record `{walls,slab,materials,openings,doors,stair_cuts,cells}` consumed once by the shared story renderer for shell walls/windows/door frames. |
+| `story_shell` | optional | Entry-room structural shell record `{walls,slab,materials,openings,doors,stair_cuts,cells}` consumed once by the shared story renderer for shell walls/windows/story door prefabs (`kind="door"` frame + `func_door` leaf) and fallback arch frames. |
 | `story_roof_slot` | optional | Annex roof/cap structural slot `{x1,y1,x2,y2,z1,z2,wall,floor,ceil}` attached to the annex story room. |
 
 Helpers in `TAK4_ROOMS` (in `scripts/vertical_4TAK.lua`):
@@ -574,7 +578,9 @@ the same upper rooms.
   Story rooms' ROOM_CLASS placeholder arrays are also left empty.
 - `story_edges` keys are direction (`2/4/6/8`) then line coordinate; values are
   caller-owned edge buckets `{dir,line,kind,room,floor_h,ceil_h,cells,runs,
-  openings,doors}`.
+  openings,doors}`. Door bucket entries copy the link's `center`/`width`/
+  `from`/`to`/`floor_h` plus optional `kind`/`is_secret`/`secret`/`is_locked`/
+  `locked`/`lock`/`enabled`/`key`/`door_key` flags without mutating the link.
 - Populated `story_chunks` records: one `story_floor` and one `story_ceil`
   chunk per story room covering the room's cell bounds (`sx1..sy2`, `x1..y2`,
   `sw/sh`, `cells`, `story_room`, `is_story_chunk=true`, floor/ceil Z and
@@ -593,9 +599,28 @@ the same upper rooms.
   context emits the slab/roof via shared `TAK4_GEOMETRY.slab`
   (material/skinning), walls via shared `TAK4_GEOMETRY.build_walls` with the
   story area view (full-height runs use shared prefab bays/trim), and exposed
-  story windows / 192-wide door arch frames via shared `Fab_pick`/`Fabricate`.
+  story windows / 192-wide story door prefabs via shared `Fab_pick`/
+  `Fabricate`. Each 192-wide story door link selects a shared `kind="door"`,
+  `where="edge"`, `seed_w=2`, 144-clear/192-passage prefab (rejecting
+  128-wide/128-high rotating/areaportal/low-clearance fabs), emits the whole
+  prefab through `C.door_transform` (256x32 frame centered on the link at the
+  story floor Z, base edge-door orientation `10-dir`, story material skin,
+  `tak4_ceil`/`tak4_lintel` to the story ceiling), so the exported
+  `func_door` entity owns its linked 192-wide leaf brush and opens normally
+  on touch/use. Only when no door prefab is available does it fall back to the
+  shared non-blocking arch frame. Explicit `is_secret`/`secret` door/link
+  flags (or a secret prefab flag) select the secret door prefab and are
+  preserved on `story_edges` buckets/plans; rooms/links are never auto-marked
+  secret. `plan_shell` caches `{windows,doors,frames,cut_walls}` on
+  `shell._story_plan`; `render_openings` is idempotent and accumulates
+  `LEVEL._tak4_story_doors` (`doors`, `secret`, `arch_frames`), logged once as
+  `4TAK story doors: doors=<n> secret=<n> arch_frames=<n>` (via
+  `TAK4_STORY_CONTEXT.summarize_doors` from the story summary).
   Window wall cuts leave lintel wall pieces on taller stories. Story geometry
-  is emitted once per plate in the render phase.
+  is emitted once per plate in the render phase. Planned story doorways are
+  treated as open 192-wide passages by navigation's static trace checks (the
+  closed `func_door` leaf brush is not a wall/jamb); base rooms keep their
+  existing path and output.
 
 `STOREY_CELL` fields (created in `TAK4_STOREYS.build`'s local `register`):
 
@@ -981,10 +1006,11 @@ base and story rooms without reading global `SEEDS`:
 | `ctx:cell_of_seed(S)`, `ctx:cell_at(S,z)`, `ctx:chunks(kind)`, `ctx:edges(kind)`, `ctx:exposure_flags()`, `ctx:window_eligible(dir)` | Story cell/container/exposure accessors. |
 | `TAK4_STORY_CONTEXT.populate(LEVEL, R, data)` | Populate `story_chunks`/`story_edges` from cells plus structural `walls`, `openings`, `doors`, `stair_cuts`, `slab_slot`, `roof_slot`, `shell`, `primary`/materials. Idempotent reset; no-op for base rooms. |
 | `TAK4_STORY_CONTEXT.edge_exposure_kind(ctx, cell, dir)` / `.edge_window_eligible(ctx, cell, dir)` | Per-cell exposed-edge lookup from `R.exposure.cell_dirs` (explicit classification fallback); sealed/missing is `(false, nil)`. |
-| `TAK4_STORY_CONTEXT.plan_shell(LEVEL, ctx, shell)` | Deterministic B2 shell plan cached on `shell._story_plan`: exposed boundary window candidates (respecting theme window group, wall boundary match, width/fit margins, openings, stair cuts, bridge mouths and door links), wall-run cuts/top lintels, and 192-wide door arch specs. Selection goes through shared `Fab_pick`; no global `SEEDS`/`SEED_W`/`SEED_H`. |
-| `TAK4_STORY_CONTEXT.render_openings(LEVEL, ctx, shell, plan)` | Emit planned story windows and non-blocking arch frames through shared `Fabricate` with story material skins (`wall`/`outer`/`floor`/`ceil`/`trim`); idempotent via plan `emitted` flag. |
-| `TAK4_STORY_CONTEXT.window_transform(win)` / `.frame_transform(fr)` | Build `Trans.box_transform` placements aligned to the story wall centerline (window depth 32 around the wall, 256-wide arch keeping the 192 passage clear). |
-| `TAK4_STORY_CONTEXT.render_chunk(LEVEL, chunk, ctx)` | Called by `Render_chunk` for story chunks once (`_story_rendered`); emits shared slab/roof, calls shared `build_walls` with the story area view and window-cut wall runs, emits story windows/arches, then calls `render_surface`. Uses isolated deterministic RNG streams so story prefab picks do not perturb base-room RNG. |
+| `TAK4_STORY_CONTEXT.plan_shell(LEVEL, ctx, shell)` | Deterministic shell plan cached on `shell._story_plan`: exposed boundary window candidates (respecting theme window group, wall boundary match, width/fit margins, openings, stair cuts, bridge mouths and door links), wall-run cuts/top lintels, and 192-wide story door specs (`doors`: shared `kind="door"` prefabs, `frames`: fallback arches only). Door picks require `where="edge"`, `seed_w=2`, 144-clear; explicit `is_secret`/`secret` flags request/fallback to the secret prefab (`TAK4_Door_Secret` or prefab `secret=true`). Selection goes through shared `Fab_pick`; no global `SEEDS`/`SEED_W`/`SEED_H`. |
+| `TAK4_STORY_CONTEXT.render_openings(LEVEL, ctx, shell, plan)` | Emit planned story windows, real door prefabs (`Fabricate` emits the frame + linked `func_door` leaf) and fallback arch frames with story material skins (`wall`/`outer`/`floor`/`ceil`/`trim`); sets `tak4_ceil` and `tak4_lintel=ceil_h` on doors; idempotent via plan `emitted` flag; counts `LEVEL._tak4_story_doors` (`doors`/`secret`/`arch_frames`). |
+| `TAK4_STORY_CONTEXT.window_transform(win)` / `.frame_transform(fr)` / `.door_transform(dr)` | Build `Trans.box_transform` placements aligned to the story wall centerline (window depth 32 around the wall; 256-wide door/arch footprint keeping the 192 passage clear; `door_transform` uses base edge-door orientation `10-dir`). |
+| `TAK4_STORY_CONTEXT.door_stats(LEVEL)` / `.summarize_doors(LEVEL)` | Return/copy story door counters and emit `4TAK story doors: doors=%d secret=%d arch_frames=%d`. |
+| `TAK4_STORY_CONTEXT.render_chunk(LEVEL, chunk, ctx)` | Called by `Render_chunk` for story chunks once (`_story_rendered`); emits shared slab/roof, calls shared `build_walls` with the story area view and window-cut wall runs, emits story windows/doors/arch fallbacks, then calls `render_surface`. Uses isolated deterministic RNG streams so story prefab picks do not perturb base-room RNG. |
 | `TAK4_STORY_CONTEXT.room_guards(LEVEL, R)` | Shared story clearance guards (shell/edge openings, 192-wide door/arch thresholds, stair cuts/return flights, bridge mouths, solid entities, moving reservations, non-room z-spans). Used by surface placement and `TAK4_STORY_GAMEPLAY.guard_rects`. |
 | `TAK4_STORY_CONTEXT.center_guards(R, radius)` / `free_rects(LEVEL, R, guards, opts)` | Cell-center probe keep-outs and guard-split story interior rectangles (rectangular room union or per-cell fallback, 28-unit wall inset, optional pad). |
 | `TAK4_STORY_CONTEXT.prefab_metrics(LEVEL, def)` / `find_prefab_spot(...)` / `pick_decor_prefab(...)` / `trace_rect_clear(...)` | Shared actual-bbox footprint/height lookup (`Fab_load_map`, logical fallback), height/guard/center-safe placement search, size-class `Fab_pick` decor wrapper and trace validation. |

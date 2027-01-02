@@ -1102,6 +1102,10 @@ function G.summarize(LEVEL)
     kit_total, kit_sizes[128], kit_sizes[64], kit_sizes[32], kit_other)
   gui.printf("4TAK story gameplay: rooms=%d items=%d/%d monsters=%d/%d secrets=%d/%d dressing=%d/%d entities=%d\n",
     #rooms, items, bi, mons, bm, secrets, bs, dressing, bd, entities)
+  if type(TAK4_STORY_CONTEXT) == "table" and
+     type(TAK4_STORY_CONTEXT.summarize_doors) == "function" then
+    TAK4_STORY_CONTEXT.summarize_doors(LEVEL)
+  end
   LEVEL.tak4_story_gameplay = {
     rooms = #rooms,
     used = { items = items, monsters = mons, secrets = secrets,

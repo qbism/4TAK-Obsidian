@@ -169,13 +169,51 @@ function NavTAK4_build(LEVEL)
     return LINK_WALK
   end
 
+  -- Story door leaves are real func_door brush entities (emitted by the
+  -- shared door prefab pipeline), but the planner's static trace sees their
+  -- closed leaf brush.  Treat a planned, openable story doorway as its open
+  -- 192-wide passage for link samples inside the portal volume; walls/jambs
+  -- outside the opening still block, and base rooms do not use this path.
+  local function in_story_door_opening(mezz, x, y, z)
+    if type(mezz) ~= "table" then return false end
+    local list = type(mezz.doors) == "table" and mezz.doors or nil
+    if not list or #list == 0 then
+      if type(mezz.door) == "table" then list = { mezz.door } else return false end
+    end
+    for _, door in ipairs(list) do
+      local dir, line, center = door.dir, door.line, door.center
+      local floor_h = tonumber(door.floor_h) or tonumber(mezz.floor_h)
+      if type(dir) == "number" and type(line) == "number" and
+         type(center) == "number" then
+        local half = (tonumber(door.width) or 192) / 2
+        local along, across
+        if dir == 2 or dir == 8 then
+          along, across = math.abs(x - center), math.abs(y - line)
+        else
+          along, across = math.abs(y - center), math.abs(x - line)
+        end
+        local open = door.enabled ~= false and
+          not (door.is_secret or door.secret or door.is_locked or
+               door.locked or (door.lock ~= nil and door.lock ~= false))
+        if open and along <= half + 0.5 and across <= 12.5 and
+           (floor_h == nil or (z >= floor_h - 0.5 and z <= floor_h + 144)) then
+          return true
+        end
+      end
+    end
+    return false
+  end
+
   -- a real link needs continuity between the two nodes: no wall between
   -- them, floor under the whole span (no links across pits) and headroom
   -- along the way.  Steep spans (stairs) are sampled more densely.
   local function segment_ok(A, B)
     if not A or not B then return false end
-    if A.storey and B.storey and A.mezz == B.mezz and
-       not TAK4_STOREYS.link(A.mezz,A,B) then return false,"door jamb" end
+    local story_mezz = nil
+    if A.storey and B.storey and A.mezz == B.mezz and A.mezz then
+      if not TAK4_STOREYS.link(A.mezz,A,B) then return false,"door jamb" end
+      story_mezz = A.mezz
+    end
 
     -- Sample roughly every 48 units along the span (steep spans
     -- denser), with floor search widened so sloped terrain under
@@ -193,11 +231,13 @@ function NavTAK4_build(LEVEL)
       local y = A.y + (B.y - A.y) * t
       local z = A.z + (B.z - A.z) * t
 
-      if gui.trace_ray(x, y, z + 16, x, y, z + 56, "p") then
-        return false, string.format("head@%.0f,%.0f,%.0f", x, y, z)
-      end
-      if not swim and not gui.trace_ray(x, y, z + 16, x, y, z - 64, "p") then
-        return false, string.format("floor@%.0f,%.0f,%.0f", x, y, z)
+      if not (story_mezz and in_story_door_opening(story_mezz, x, y, z)) then
+        if gui.trace_ray(x, y, z + 16, x, y, z + 56, "p") then
+          return false, string.format("head@%.0f,%.0f,%.0f", x, y, z)
+        end
+        if not swim and not gui.trace_ray(x, y, z + 16, x, y, z - 64, "p") then
+          return false, string.format("floor@%.0f,%.0f,%.0f", x, y, z)
+        end
       end
     end
 

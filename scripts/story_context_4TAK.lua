@@ -637,15 +637,22 @@ function C.populate(LEVEL, R, data)
     end
   end
 
-  -- Door links attached to this room.
+  -- Door links attached to this room. Preserve optional lock/secret flags so
+  -- story door planning stays compatible with future hidden-access links.
   for _, door in ipairs(data.doors or {}) do
     if type(door) == "table" and (door.from == R or door.to == R) and
        door.dir and door.line then
       local map = edge_map(floor_edges, door.dir)
       local bucket = new_edge_bucket(map, door.dir, door.line, R, "door")
+      local secret = door.is_secret == true or door.secret == true
       table.insert(bucket.doors, {
+        kind = door.kind or "door",
         center = door.center, width = door.width,
         from = door.from, to = door.to, floor_h = door.floor_h,
+        is_secret = secret, secret = secret,
+        is_locked = door.is_locked, locked = door.locked,
+        lock = door.lock, enabled = door.enabled,
+        key = door.key, door_key = door.door_key,
       })
     end
   end
@@ -802,11 +809,12 @@ end
 -- Uses only story context/grid lookups and the shared Fab_pick selection.
 function C.plan_shell(LEVEL, ctx, shell)
   if type(shell) ~= "table" then
-    return { windows = {}, frames = {}, cut_walls = {} }
+    return { windows = {}, doors = {}, frames = {}, cut_walls = {} }
   end
   if shell._story_plan then return shell._story_plan end
   local plan = {
     windows = {},
+    doors = {},
     frames = {},
     cut_walls = type(shell.walls) == "table" and shell.walls or {},
   }
@@ -970,9 +978,13 @@ function C.plan_shell(LEVEL, ctx, shell)
     }, ":")
     if seen_doors[key] then return end
     seen_doors[key] = true
+    local secret = d.is_secret == true or d.secret == true
     doors[#doors + 1] = {
       dir = dir, line = line, center = center, width = width,
       floor_h = d.floor_h, from = d.from, to = d.to,
+      is_secret = secret, secret = secret,
+      is_locked = d.is_locked, locked = d.locked, lock = d.lock,
+      enabled = d.enabled, key = d.key, door_key = d.door_key,
     }
   end
   if type(shell.doors) == "table" and #shell.doors > 0 then
@@ -1000,7 +1012,88 @@ function C.plan_shell(LEVEL, ctx, shell)
     for _,cell in ipairs(cells) do scan_room(cell.room) end
   end
 
-  local frames = {}
+  local function fits_144(d)
+    return d and (tonumber(d.bound_z2) or tonumber(d.height) or 144) <= 144.5
+  end
+  -- Story passages are fixed 192-wide x 144-clear. Reject 128-wide/128-high
+  -- low or rotating doorway prefabs that Fab_pick would otherwise stretch.
+  local function fits_story_door(d)
+    if not d or d.area_portal then return false end
+    if math.floor(tonumber(d.seed_w) or 1) ~= 2 then return false end
+    local h = tonumber(d.bound_z2) or tonumber(d.height) or 144
+    return h >= 143.5 and h <= 144.5
+  end
+  local function is_secret_prefab(name, d)
+    if type(d) == "table" and (d.secret == true or d.secret_door == true) then
+      return true
+    end
+    if type(name) == "string" and name:find("Door_Secret", 1, true) then
+      return true
+    end
+    if type(d) == "table" and type(d.name) == "string" and
+       d.name:find("Door_Secret", 1, true) then
+      return true
+    end
+    return false
+  end
+  local function fallback_door_def(require_secret)
+    if type(PREFABS) ~= "table" then return nil end
+    local names = {}
+    for name, d in pairs(PREFABS) do
+      if type(d) == "table" and d.kind == "door" and d.where == "edge" and
+         fits_story_door(d) and (d.use_prob or d.prob or 0) > 0 then
+        local secret = is_secret_prefab(name, d)
+        if (require_secret and secret) or (not require_secret and not secret) then
+          names[#names + 1] = name
+        end
+      end
+    end
+    table.sort(names, function(a, b)
+      if a == "TAK4_Door_1" then return b ~= "TAK4_Door_1" end
+      if b == "TAK4_Door_1" then return false end
+      return a < b
+    end)
+    if names[1] then return PREFABS[names[1]] end
+  end
+  local function pick_door_def(R, door, floor_h, ceil_h)
+    local reqs = {
+      kind = "door", where = "edge", seed_w = 2,
+      height = math.max(128, ceil_h - floor_h),
+      env = (type(R) == "table" and type(R.get_env) == "function")
+        and R:get_env() or "building",
+    }
+    if R and R.theme and R.theme.theme_override then
+      reqs.theme_override = R.theme.theme_override
+    end
+    local secret = door.is_secret == true or door.secret == true
+    local def
+    if secret then
+      reqs.secret = true
+      def = Fab_pick(LEVEL, reqs, "none_ok")
+      if not fits_story_door(def) or not is_secret_prefab(def and def.name, def) then
+        def = nil
+      end
+      if not def then def = fallback_door_def(true) end
+      if not def then
+        reqs.secret = nil
+        def = Fab_pick(LEVEL, reqs, "none_ok")
+        if not fits_story_door(def) or is_secret_prefab(def and def.name, def) then
+          def = fallback_door_def(false)
+        end
+      end
+    else
+      def = Fab_pick(LEVEL, reqs, "none_ok")
+      if not fits_story_door(def) or is_secret_prefab(def and def.name, def) then
+        def = fallback_door_def(false)
+      end
+    end
+    return def
+  end
+
+  -- Story doors: real kind="door" prefabs (frame + func_door leaf) through the
+  -- same shared fabrication path as base doorways. Fall back to the shared
+  -- non-blocking arch frame only when no door prefab is available.
+  local door_plans, frames = {}, {}
   for _,door in ipairs(doors) do
     local R = (type(door.from) == "table" and door.from.is_story_room and door.from)
       or (type(door.to) == "table" and door.to.is_story_room and door.to)
@@ -1009,48 +1102,63 @@ function C.plan_shell(LEVEL, ctx, shell)
     local floor_h = door.floor_h or (R and R.floor_h) or (rctx and rctx.floor_h)
     local ceil_h = (R and R.ceil_h) or (rctx and rctx.ceil_h)
     if rctx and floor_h and ceil_h and ceil_h - floor_h >= 143.5 then
-      local reqs = {
-        kind = "arch", where = "edge", seed_w = 2,
-        height = math.max(128, ceil_h - floor_h),
-        env = (type(R) == "table" and type(R.get_env) == "function")
-          and R:get_env() or "building",
-      }
-      if R and R.theme and R.theme.theme_override then
-        reqs.theme_override = R.theme.theme_override
-      end
-      local def = Fab_pick(LEVEL, reqs, "none_ok")
-      local function fits_144(d)
-        return d and (tonumber(d.bound_z2) or tonumber(d.height) or 144) <= 144.5
-      end
-      if not fits_144(def) then
-        def = nil
-        for _,name in ipairs({"TAK4_Arch_1", "TAK4_Arch_Postarch",
-                               "TAK4_Arch_Widearch", "TAK4_Arch_Steppedarch"}) do
-          local d = PREFABS and PREFABS[name]
-          if fits_144(d) and (d.use_prob or d.prob or 0) > 0 then
-            def = d
-            break
-          end
-        end
-      end
+      local def = pick_door_def(R, door, floor_h, ceil_h)
       if def then
-        frames[#frames + 1] = {
+        local secret = door.is_secret == true or door.secret == true
+        door_plans[#door_plans + 1] = {
           door = door, dir = door.dir, line = door.line,
           center = door.center, width = door.width, z = floor_h,
+          floor_h = floor_h, ceil_h = ceil_h,
           room = R, rctx = rctx,
           material = (rctx and rctx.materials and rctx.materials.wall) or "wall",
           deep = type(def.deep) == "number" and def.deep or 16,
           over = type(def.over) == "number" and def.over or 16,
-          def = def,
+          def = def, is_secret = secret, secret = secret,
         }
+      else
+        local reqs = {
+          kind = "arch", where = "edge", seed_w = 2,
+          height = math.max(128, ceil_h - floor_h),
+          env = (type(R) == "table" and type(R.get_env) == "function")
+            and R:get_env() or "building",
+        }
+        if R and R.theme and R.theme.theme_override then
+          reqs.theme_override = R.theme.theme_override
+        end
+        def = Fab_pick(LEVEL, reqs, "none_ok")
+        if not fits_144(def) then
+          def = nil
+          for _,name in ipairs({"TAK4_Arch_1", "TAK4_Arch_Postarch",
+                                 "TAK4_Arch_Widearch", "TAK4_Arch_Steppedarch"}) do
+            local d = PREFABS and PREFABS[name]
+            if fits_144(d) and (d.use_prob or d.prob or 0) > 0 then
+              def = d
+              break
+            end
+          end
+        end
+        if def then
+          frames[#frames + 1] = {
+            door = door, dir = door.dir, line = door.line,
+            center = door.center, width = door.width, z = floor_h,
+            ceil_h = ceil_h, room = R, rctx = rctx,
+            material = (rctx and rctx.materials and rctx.materials.wall) or "wall",
+            deep = type(def.deep) == "number" and def.deep or 16,
+            over = type(def.over) == "number" and def.over or 16,
+            def = def,
+          }
+        end
       end
     end
   end
-  table.sort(frames, function(a, b)
+  local function sort_openings(a, b)
     if a.dir ~= b.dir then return a.dir < b.dir end
     if a.line ~= b.line then return a.line < b.line end
     return a.center < b.center
-  end)
+  end
+  table.sort(door_plans, sort_openings)
+  table.sort(frames, sort_openings)
+  plan.doors = door_plans
   plan.frames = frames
   shell._story_plan = plan
   return plan
@@ -1113,14 +1221,80 @@ function C.frame_transform(fr)
   return Trans.box_transform(x1, y1, x2, y2, z, dir)
 end
 
--- Emit story window/overlook prefabs and door-frame arches through the shared
--- Fabricate/material/skinning pipeline. Returns the cached shell plan.
+-- Story door prefabs follow the base edge-door flow: same 256x32 frame
+-- footprint around the 192-wide link, oriented with the prefab front facing
+-- the link's `from` room (edge doors use the 10-dir rotation).
+function C.door_transform(dr)
+  if type(Trans) ~= "table" or type(Trans.box_transform) ~= "function" then
+    return nil
+  end
+  local dir, line, center, z = dr.dir, dr.line, dr.center, dr.z
+  if type(dir) ~= "number" or type(line) ~= "number" or
+     type(center) ~= "number" or type(z) ~= "number" then
+    return nil
+  end
+  local deep = dr.deep or 16
+  local over = dr.over or 16
+  if deep <= 0 then deep = 16 end
+  if over <= 0 then over = 16 end
+  local a, b = center - 128, center + 128
+  local x1, y1, x2, y2
+  if dir == 2 then
+    x1, x2 = a, b ; y1, y2 = line - over, line + deep
+  elseif dir == 8 then
+    x1, x2 = a, b ; y1, y2 = line - deep, line + over
+  elseif dir == 4 then
+    y1, y2 = a, b ; x1, x2 = line - over, line + deep
+  elseif dir == 6 then
+    y1, y2 = a, b ; x1, x2 = line - deep, line + over
+  else
+    return nil
+  end
+  local orient = (dir >= 1 and dir <= 9) and (10 - dir) or dir
+  return Trans.box_transform(x1, y1, x2, y2, z, orient)
+end
+
+local function story_door_stats(LEVEL)
+  if type(LEVEL) ~= "table" then
+    return { doors = 0, secret = 0, arch_frames = 0 }
+  end
+  local stats = LEVEL._tak4_story_doors
+  if type(stats) ~= "table" then
+    stats = { doors = 0, secret = 0, arch_frames = 0 }
+    LEVEL._tak4_story_doors = stats
+  end
+  return stats
+end
+
+function C.door_stats(LEVEL)
+  if type(LEVEL) ~= "table" or type(LEVEL._tak4_story_doors) ~= "table" then
+    return { doors = 0, secret = 0, arch_frames = 0 }
+  end
+  local s = LEVEL._tak4_story_doors
+  return { doors = s.doors or 0, secret = s.secret or 0,
+           arch_frames = s.arch_frames or 0 }
+end
+
+-- Concise stable summary line for the story renderer door pass.
+function C.summarize_doors(LEVEL)
+  local stats = C.door_stats(LEVEL)
+  if type(gui) == "table" and type(gui.printf) == "function" then
+    gui.printf("4TAK story doors: doors=%d secret=%d arch_frames=%d\n",
+      stats.doors, stats.secret, stats.arch_frames)
+  end
+  return stats.doors, stats.secret, stats.arch_frames
+end
+
+-- Emit story window/overlook prefabs, door prefabs (func_door leaf + frame)
+-- and arch fallbacks through the shared Fabricate/material/skinning pipeline.
+-- Returns the cached shell plan.
 function C.render_openings(LEVEL, ctx, shell, plan)
   if type(shell) ~= "table" then return nil end
   plan = plan or C.plan_shell(LEVEL, ctx, shell)
   if plan.emitted or type(Fabricate) ~= "function" then return plan end
   plan.emitted = true
   local prefix = story_wall_prefix(LEVEL)
+  local stats = story_door_stats(LEVEL)
   for _,win in ipairs(plan.windows or {}) do
     local T = win.def and C.window_transform(win)
     if T then
@@ -1128,11 +1302,24 @@ function C.render_openings(LEVEL, ctx, shell, plan)
       Fabricate(LEVEL, win.room, win.def, T, { skin })
     end
   end
+  for _,dr in ipairs(plan.doors or {}) do
+    local T = dr.def and C.door_transform(dr)
+    if T then
+      -- Extend the frame/header to the story ceiling like base doorways.
+      T.tak4_ceil = true
+      T.tak4_lintel = dr.ceil_h or ((dr.z or 0) + 144)
+      local skin = story_prefab_skin(dr.rctx, dr.material, prefix)
+      Fabricate(LEVEL, dr.room, dr.def, T, { skin })
+      stats.doors = stats.doors + 1
+      if dr.is_secret then stats.secret = stats.secret + 1 end
+    end
+  end
   for _,fr in ipairs(plan.frames or {}) do
     local T = fr.def and C.frame_transform(fr)
     if T then
       local skin = story_prefab_skin(fr.rctx, fr.material, prefix)
       Fabricate(LEVEL, fr.room, fr.def, T, { skin })
+      stats.arch_frames = stats.arch_frames + 1
     end
   end
   return plan

@@ -240,9 +240,17 @@ room clusters, not as isolated-room fallbacks.
   material skins; sealed edges, interior dividers, stair cuts and bridge
   mouths stay opaque. Full-height story wall runs use shared `build_walls`
   bays/trim; exposed window cells cut wall runs (with a top lintel on taller
-  stories) and 192-wide story door links get non-blocking arch frames without
-  changing link spans. Story prefab picks use an isolated deterministic RNG
-  stream; base rooms keep their existing window/prefab path.
+  stories) and 192-wide story door links get shared `kind="door"` prefabs
+  (frame + linked `func_door` leaf brush model, `wait=-1`/`speed=200`/
+  `door_action`, 192-wide clear leaf inside a 256-wide frame centered on the
+  link at the story floor). Door links stay unchanged (`width=192`,
+  `center`/`dir`/`line`), use story ceiling lintels and material skins, and
+  fall back to the non-blocking arch frame only when no door prefab is
+  available. Explicit `is_secret`/`secret` door flags choose the secret
+  prefab (automatic secret assignment remains deferred). Picks use an
+  isolated deterministic RNG stream; base rooms keep their existing
+  window/prefab path. Navigation treats planned story door openings as open
+  192-wide static passages so the closed movable leaf does not break links.
 - Landed story-room gameplay/quest graph foundation (stage D1): unified
   playable room iteration (`each_playable`/`playable_rooms`) includes base +
   story rooms once (no host double count); story rooms receive ordinary
@@ -284,7 +292,9 @@ room clusters, not as isolated-room fallbacks.
   guards, solids, motion and reserved spans, cell-center headroom probes and
   existing surface/dressing footprints, with a 26% area cap and safe skip
   when no footprint fits; reserved footprints keep story-local spots clear.
-  Remaining gaps: door-leaf/`func_door` story entities, automatic story
+  Story door links now emit real shared `kind="door"` prefabs with linked
+  `func_door` leaf entities (192-wide passage, story floor/skin/lintel,
+  explicit-secret-ready prefab selection); remaining gaps: automatic story
   secret assignment/hidden access, diagonal story-cell windows, and
   below-ground stories (stage C remains deferred).
 
@@ -319,9 +329,9 @@ room clusters, not as isolated-room fallbacks.
   surface follow-up place normal prefab dressing (mixed larger kits),
   floor/ceiling trim, floor content prefabs, flush ceiling lighting,
   items, monsters/encounters and explicit secret slots on the correct floor
-  identity using story-local spots (remaining gaps: door leaves, automatic
-  hidden secrets, diagonal story-cell windows, and stage C below-ground
-  stories).
+  identity using story-local spots; story door links emit shared door
+  prefabs/`func_door` leaves as well (remaining gaps: automatic hidden
+  secrets, diagonal story-cell windows, and stage C below-ground stories).
 - Check route reachability, vertical bypasses, falls/void edges, ceiling
   clearance, elevator access, and two-player landing/bridge widths.
 - Test repeated seeds, compile BSP/VIS/RAD, then inspect representative maps

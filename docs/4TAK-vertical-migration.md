@@ -112,17 +112,25 @@ placement stage.
   prefabs through shared `Fab_pick` (theme window group, edge width/fit,
   opening/stairs/door exclusions), cut matching full-height wall segments
   (keeping a top lintel on taller stories), and emit them through shared
-  `Fabricate` with story material skins. 192-wide story door links get
-  non-blocking arch frames; no door entities are added and door link
-  spans/records are untouched. Story prefab picks run in an isolated
+  `Fabricate` with story material skins. 192-wide story door links now select
+  shared `kind="door"` prefabs (frame + linked `func_door` leaf brush entity)
+  emitted through the same `Fab_pick`/`Fabricate` pipeline at the story floor
+  elevation, centered on the link, with story material skins and ceiling
+  lintel; non-blocking arch frames remain only as fallback. Door link spans/
+  records stay untouched (`width=192`, `center`/`dir`/`line`), explicit
+  `is_secret`/`secret` flags select the secret prefab without auto-marking
+  rooms/links, and navigation ignores the closed movable leaf in its static
+  story-door passage check. Story prefab picks run in an isolated
   deterministic RNG stream so base-room output/RNG is unaffected.
 - B2 story prefab parity was architectural-only at B2; stage D2 later added
-  gameplay prop dressing and normal budgets, and the B/D surface follow-up
-  landed story floor/ceiling trim/sink inlays, floor content prefabs, shared
+  gameplay prop dressing and normal budgets, the B/D surface follow-up landed
+  story floor/ceiling trim/sink inlays, floor content prefabs, shared
   `TAK4_LIGHT` flush ceiling fixtures/lighting and mixed larger prop kits
-  (see D2 follow-up below). Still not covered: door-leaf/func_door entities,
-  diagonal story-cell windows, and below-ground stories (stage C deferred).
-  Base rooms keep their existing window/prefab path and RNG unchanged.
+  (see D2 follow-up below), and story door prefabs/`func_door` leaves landed
+  after that. Still not covered: automatic story secret assignment/hidden
+  access, diagonal story-cell windows, and below-ground stories (stage C
+  deferred). Base rooms keep their existing window/prefab path and RNG
+  unchanged.
 
 ## Target model
 
@@ -296,22 +304,33 @@ Target model:
   reserve spots in `TAK4_STORY_GAMEPLAY.guard_rects`. Logs add
   `4TAK story surface: rooms=... trim_boxes=... content=... lights=...` and
   `4TAK story kits: props=... sizes=128:...,64:...,32:...,other:...`.
-- Remaining gaps: story door-leaf/`func_door` entities, automatic hidden-
-  secret access (secret rooms require explicit `set_secret`; non-secret
-  gallery/annex leave `tak4_budget.secrets` unspent), diagonal story-cell
-  window candidates, and below-ground stories (stage C deferred).
+- Story door leaves/`func_door` entities landed after the surface follow-up:
+  192-wide story door links (entry/wing divider and annex doors) emit shared
+  `kind="door"` prefabs through `Fab_pick`/`Fabricate` in the isolated story
+  render stream, producing real linked `func_door` brush-model leaves inside
+  the existing arch/frame footprint with story floor elevation, orientation,
+  material skins and ceiling lintel. Explicit `is_secret`/`secret` door/link
+  flags select the secret prefab (no automatic roll yet), door bucket entries
+  preserve flags, emission is idempotent and counts/logs
+  `4TAK story doors: doors=... secret=... arch_frames=...`. Navigation treats
+  planned story doorways as open 192-wide static passages, preserving
+  reachability/room counts and check_storeys probes.
+- Remaining gaps: automatic hidden-secret access (secret rooms require
+  explicit `set_secret`; non-secret gallery/annex leave
+  `tak4_budget.secrets` unspent), diagonal story-cell window candidates, and
+  below-ground stories (stage C deferred).
 
 ## Current next step: stage C / remaining vertical gaps
 
-Stages A, B1, B2, D1, D2 and the B/D surface/content/lighting/larger-kit
-follow-up are landed. Story rooms execute normal budgets, items,
-monsters/encounters, explicit secrets, mixed-size prefab dressing, floor/
-ceiling trim, floor content prefabs and flush ceiling lighting on
-story-local spots; normal links, reports and nav cover stair/gallery/bridge
-connections without legacy storey double-placement. Remaining vertical work
-is stage C below-ground stories (explicitly deferred), diagonal story-cell
-window candidates, and door-leaf/`func_door` story entities (plus optional
-automatic hidden-secret access).
+Stages A, B1, B2, D1, D2, the B/D surface/content/lighting/larger-kit
+follow-up and story door prefabs/`func_door` leaves are landed. Story rooms
+execute normal budgets, items, monsters/encounters, explicit secrets,
+mixed-size prefab dressing, floor/ceiling trim, floor content prefabs, flush
+ceiling lighting and real story doors on story-local spots/links; normal
+links, reports and nav cover stair/gallery/bridge/door connections without
+legacy storey double-placement. Remaining vertical work is stage C
+below-ground stories (explicitly deferred), diagonal story-cell window
+candidates, and optional automatic hidden-secret access.
 
 ## Removing the S.area compatibility path
 

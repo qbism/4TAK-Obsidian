@@ -42,7 +42,7 @@ doc before editing.
 | `scripts/quest.lua`, `monster.lua`, `item.lua`, `arc_4TAK.lua`, `ambience_4TAK.lua` | Quests/reachability/layout metrics, encounter and pickup placement, encounter arc/interest, ambience. |
 | `scripts/level.lua` | Level lifecycle, `Level_build_it` stage order, retries, balance report. |
 | `scripts/geometry_4TAK.lua`, `prefab_4TAK.lua`, `prefab.lua` | Brush/geometry helpers and prefab definitions/selection. |
-| `scripts/story_context_4TAK.lua` | Stage B1/B2 story-local renderer/prefab context (`TAK4_STORY_CONTEXT`, `TAK4_ROOMS.render_context`), story chunk/edge population, shared shell wall/trim rendering, exposed-edge window prefabs and 192-wide door arch frames; shared story clearance/footprint helpers and floor/ceiling surface content (trim/sink inlays, floor content prefab, flush ceiling lighting via `TAK4_LIGHT`). |
+| `scripts/story_context_4TAK.lua` | Stage B1/B2 story-local renderer/prefab context (`TAK4_STORY_CONTEXT`, `TAK4_ROOMS.render_context`), story chunk/edge population, shared shell wall/trim rendering, exposed-edge window prefabs and 192-wide story door prefabs (`kind="door"` frames + `func_door` leaf entities via `Fabricate`, fallback arch frames); shared story clearance/footprint helpers and floor/ceiling surface content (trim/sink inlays, floor content prefab, flush ceiling lighting via `TAK4_LIGHT`). |
 | `scripts/story_gameplay_4TAK.lua` | Stage D2 story gameplay execution (`TAK4_STORY_GAMEPLAY`): story-local placement spots/guards, mixed-size larger prefab prop kits through shared `Fab_pick`/`Fabricate`/story skins with footprint/center/guard validation, budget bookkeeping and isolated encounter pass. |
 | `games/4TAK/` | Game data: themes/materials, monsters/weapons/pickups, params, levels, prefabs/fabs, showcase. |
 | `source/` | C++ generator/export code (including `4TAK_map.cc`, checker headers). |
@@ -76,10 +76,10 @@ streams. Main order in `scripts/level.lua` and `scripts/room.lua`:
    7. decoration pass 2, scenic vistas, room borders, plain walls, cage rails,
       corners and `level_layout_finished` hook;
    8. render properties/chunks/sky regions/areas (including story chunks
-     through `Render_chunk` + story context: shell slab/walls/windows/arches
-     plus floor/ceiling trim, floor content prefab and flush ceiling
-     fixtures/lights through `TAK4_LIGHT` in isolated `tak4-story-surface:*`
-     streams);
+     through `Render_chunk` + story context: shell slab/walls/windows/story
+     door prefabs with `func_door` leaves (arch fallback) plus floor/ceiling
+     trim, floor content prefab and flush ceiling fixtures/lights through
+     `TAK4_LIGHT` in isolated `tak4-story-surface:*` streams);
    9. `TAK4_FACILITY.install`, `Seed_validate_z_spans`, triggers and
       `Render_determine_spots` (populates base placement spots, then
       `TAK4_STORY_GAMEPLAY` mixed larger prop-kit dressing + story-local
@@ -160,22 +160,28 @@ before `TAK4_VERTICAL.index` use span lookup/fallback in `vertical_4TAK.lua`.
   `TAK4_STOREYS.build` publishes structural slots, stair cuts and plate cells,
   and `Render_chunk` consumes story chunks through shared
   `TAK4_GEOMETRY.slab`/`build_walls` plus exposed-edge window prefabs and
-  192-wide door arch frames via shared `Fab_pick`/`Fabricate` (stage B2).
-  Base rooms keep their existing window/prefab path and RNG stream. Stage D1
-  landed the story-room gameplay/quest graph foundation (unified playable
-  iteration, ordinary story metadata/roles/secrets, `tak4_budget` ceilings,
-  normal link semantics and report integration). Stage D2 landed
-  story-local spots and actual items/monsters/encounters/prefab dressing/
-  explicit secret slots through shared normal helpers (`TAK4_STORY_GAMEPLAY`
-  in `scripts/story_gameplay_4TAK.lua`) and skips legacy storey plates. Surface
+  192-wide story door prefabs (`kind="door"` frames + linked `func_door`
+  brush-model leaves; arch frame fallback) via shared `Fab_pick`/`Fabricate`
+  (stage B2 + story doors). Base rooms keep their existing window/prefab path
+  and RNG stream. Stage D1 landed the story-room gameplay/quest graph
+  foundation (unified playable iteration, ordinary story metadata/roles/
+  secrets, `tak4_budget` ceilings, normal link semantics and report
+  integration). Stage D2 landed story-local spots and actual items/monsters/
+  encounters/prefab dressing/explicit secret slots through shared normal
+  helpers (`TAK4_STORY_GAMEPLAY` in `scripts/story_gameplay_4TAK.lua`) and
+  skips legacy storey plates. Surface
   content logs `4TAK story surface:`/`4TAK story kits:` alongside
-  `4TAK story spots:`/`4TAK story gameplay:`. The
+  `4TAK story spots:`/`4TAK story gameplay:`; story door emission adds
+  `4TAK story doors: doors=<n> secret=<n> arch_frames=<n>`. The
   B/D surface follow-up landed story floor/ceiling trim/sink inlays, floor
   content prefabs, flush ceiling fixtures/lights via the shared bounded
   `TAK4_LIGHT` helper (also used by base layout/render with unchanged RNG
   order), and mixed larger prop kits with actual-bbox height/footprint/
-  guard/center validation and spot footprint reservations. Below-ground
-  stories (stage C), door leaves/`func_door` entities, diagonal story-cell
+  guard/center validation and spot footprint reservations. Story door links
+  now emit real centered 192-passage door prefabs (frame + `func_door` leaf)
+  explicitly flagged with `is_secret`/`secret` use the secret prefab (no
+  automatic secret assignment yet) and nav treats planned story doorways as
+  open static passages. Below-ground stories (stage C), diagonal story-cell
   windows and automatic hidden-secret access remain deferred.
 - **TAK4_FACILITY** - room profiles/fixtures/movers/routes; recorded fixtures
   and movers include `z1..z2` bounds plus XY extents. Story-rendered fixtures

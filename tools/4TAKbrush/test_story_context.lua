@@ -722,6 +722,249 @@ do
     Fabricate = saved_fabricate
   end
 
+  -- 5b. Story door prefabs/func_door leaf parity: every 192-wide story door
+  -- link selects a shared kind="door" prefab (not an arch-only frame),
+  -- fabricates it through the shared pipeline at the link's center/line floor
+  -- elevation and base edge-door orientation, keeps the 192-wide link intact,
+  -- emits explicitly secret-flagged links with a secret prefab only when
+  -- flagged (no automatic secret assignment), is idempotent on repeat render,
+  -- and counts/logs through TAK4_STORY_CONTEXT.door_stats/summarize_doors.
+  do
+    local saved_geometry = TAK4_GEOMETRY
+    local saved_trans = Trans
+    local saved_prefabs = rawget(_G, "PREFABS")
+    local saved_fab_pick = rawget(_G, "Fab_pick")
+    local saved_fabricate = rawget(_G, "Fabricate")
+    local saved_w, saved_h = SEED_W, SEED_H
+    local saved_printf = type(gui) == "table" and gui.printf or nil
+
+    local grid = make_grid(4, 4)
+    local host_area = make_area("floor", { floor_h = 0, ceil_h = 640 })
+    local host = {
+      id = 1, name = "ROOM_1", areas = { host_area },
+      theme = { name = "theme_doors" }, main_tex = "wallx",
+    }
+    host_area.room = host
+    local sealed = make_area("floor", { floor_h = 0, ceil_h = 200 })
+    for sx = 1, 4 do
+      for sy = 1, 4 do
+        if sx >= 2 and sx <= 3 and sy >= 2 and sy <= 3 then
+          grid[sx][sy]:set_base_area(host_area)
+        else
+          grid[sx][sy]:set_base_area(sealed)
+        end
+      end
+    end
+    local R = {
+      id = 7, name = "STOREY_ROOM_7", is_story_room = true,
+      story_index = 1, ground_datum = 0, floor_h = 192, ceil_h = 336,
+      cells = {}, story_chunks = { floor = {}, ceil = {}, liquid = {} },
+      story_edges = { floor = {}, ceil = {} },
+    }
+    local other = {
+      id = 8, name = "STOREY_ROOM_8", is_story_room = true,
+      story_index = 1, ground_datum = 0, floor_h = 192, ceil_h = 336,
+      cells = {}, story_chunks = { floor = {}, ceil = {}, liquid = {} },
+      story_edges = { floor = {}, ceil = {} },
+    }
+    local cells = {}
+    for sx = 2, 3 do
+      for sy = 2, 3 do
+        cells[#cells + 1] = add_story_cell(R, grid[sx][sy], host_area, 192, 336)
+      end
+    end
+    local mats = { wall = "wallx", floor = "floorx", ceil = "ceilx" }
+    local x, y, X, Y = 128, 128, 384, 384
+    local floors = {
+      x1 = x, y1 = y, x2 = X, y2 = Y, z1 = 144, z2 = 192,
+      wall = "wallx", floor = "floorx", ceil = "ceilx",
+    }
+    local door_normal = {
+      kind = "door", dir = 2, line = y + 8, center = 256, width = 192,
+      from = R, to = other, floor_h = 192,
+    }
+    local door_secret = {
+      kind = "door", dir = 6, line = X - 8, center = 256, width = 192,
+      from = R, to = other, floor_h = 192, is_secret = true,
+    }
+    local shell = {
+      walls = {}, slab = floors, materials = mats, openings = {},
+      doors = { door_normal, door_secret }, stair_cuts = {}, cells = cells,
+    }
+    local level = {
+      id = 88, rooms = { host }, areas = { host_area }, ids = {},
+      tak4_seeds = grid, tak4_seed_w = 4, tak4_seed_h = 4,
+    }
+    TAK4_STORY_CONTEXT.populate(level, R, {
+      grid = grid, grid_w = 4, grid_h = 4, materials = mats,
+      host_area = host_area, walls = {}, openings = {},
+      doors = { door_normal, door_secret }, slab_slot = floors,
+      shell = shell, primary = true,
+    })
+    local ctx = TAK4_STORY_CONTEXT.for_room(level, R, {
+      grid = grid, grid_w = 4, grid_h = 4, materials = mats,
+      host_area = host_area,
+    })
+    -- Edge buckets preserve normal/secret door flags for future links.
+    local nbucket = R.story_edges.floor[2][y + 8]
+    assert(nbucket and nbucket.doors[1]
+      and nbucket.doors[1].is_secret == false
+      and nbucket.doors[1].secret == false)
+    local sbucket = R.story_edges.floor[6][X - 8]
+    assert(sbucket and sbucket.doors[1]
+      and sbucket.doors[1].is_secret == true
+      and sbucket.doors[1].secret == true)
+
+    local door_def = {
+      name = "Test_Door", file = "door/test.map", kind = "door",
+      where = "edge", seed_w = 2, deep = 16, over = 16, bound_z2 = 144,
+      door_action = "S1_OpenDoor", use_prob = 100,
+    }
+    local secret_def = {
+      name = "Test_Secret_Door", file = "door/test_secret.map", kind = "door",
+      where = "edge", seed_w = 2, deep = 16, over = 16, bound_z2 = 144,
+      door_action = "S1_OpenDoor", use_prob = 100, secret = true,
+    }
+    local arch_def = {
+      name = "Test_Arch", file = "door/arch.map", kind = "arch",
+      where = "edge", seed_w = 2, deep = 16, over = 16, bound_z2 = 144,
+      use_prob = 100,
+    }
+    PREFABS = {
+      Test_Door = door_def, Test_Secret_Door = secret_def,
+      Test_Arch = arch_def,
+    }
+    local picks, fabricated = {}, {}
+    Fab_pick = function(L, reqs, allow_none)
+      picks[#picks + 1] = { reqs = reqs, allow_none = allow_none }
+      if reqs.kind == "door" then
+        if reqs.secret == true then return secret_def end
+        return door_def
+      end
+      return nil
+    end
+    Fabricate = function(L, room, def, T, skins)
+      fabricated[#fabricated + 1] = {
+        room = room, def = def, T = T, skin = skins and skins[1],
+      }
+    end
+    TAK4_GEOMETRY = {
+      slab = function(L, T, w, f, c) end,
+      build_walls = function() end,
+    }
+    Trans = {
+      box_transform = function(x1, y1, x2, y2, z, dir)
+        return { x1 = x1, y1 = y1, x2 = x2, y2 = y2, z = z, dir = dir }
+      end,
+    }
+    _G.SEEDS, _G.SEED_W, _G.SEED_H = nil, nil, nil
+    TAK4_STORY_CONTEXT.render_chunk(level, R.story_chunks.floor[1], ctx)
+
+    local door_picks, arch_picks = {}, {}
+    for _, p in ipairs(picks) do
+      if p.reqs.kind == "door" then door_picks[#door_picks + 1] = p
+      elseif p.reqs.kind == "arch" then arch_picks[#arch_picks + 1] = p end
+    end
+    assert(#door_picks == 2 and #arch_picks == 0,
+      "story door links must select door prefabs, not arch-only frames")
+    local seen_normal, seen_secret = false, false
+    for _, p in ipairs(door_picks) do
+      assert(p.reqs.where == "edge" and p.reqs.seed_w == 2
+        and p.reqs.height == 144)
+      if p.reqs.secret == true then
+        seen_secret = true
+      else
+        assert(p.reqs.secret == nil)
+        seen_normal = true
+      end
+    end
+    assert(seen_normal and seen_secret)
+
+    local nfab, sfab
+    for _, f in ipairs(fabricated) do
+      assert(f.room == R)
+      assert(f.def == door_def or f.def == secret_def)
+      assert(f.skin and f.skin.wall == "wallx"
+        and f.skin.floor == "floorx" and f.skin.ceil == "ceilx"
+        and f.skin.trim == "tak4_base_trim",
+        "story door prefab skin must carry story materials")
+      if f.def == secret_def then sfab = f else nfab = f end
+    end
+    assert(#fabricated == 2 and nfab and sfab)
+    assert(door_def.kind == "door" and door_def.door_action == "S1_OpenDoor")
+    -- North link: 256-wide frame centered at x=256 on wall line y=136,
+    -- floor elevation 192, base edge-door orientation 10-2=8.
+    assert(nfab.T.x1 == 128 and nfab.T.x2 == 384
+      and nfab.T.y1 == 120 and nfab.T.y2 == 152
+      and nfab.T.z == 192 and nfab.T.dir == 8,
+      "normal story door transform must center on the 192-wide link")
+    assert(nfab.T.tak4_ceil == true and nfab.T.tak4_lintel == 336)
+    -- East secret link: same 256x32 footprint on wall line x=376, orientation 4.
+    assert(sfab.T.x1 == 360 and sfab.T.x2 == 392
+      and sfab.T.y1 == 128 and sfab.T.y2 == 384
+      and sfab.T.z == 192 and sfab.T.dir == 4,
+      "secret story door keeps the same centered transform")
+    assert(sfab.T.tak4_ceil == true and sfab.T.tak4_lintel == 336)
+
+    local plan = shell._story_plan
+    assert(plan and #plan.doors == 2 and #plan.frames == 0)
+    assert(plan.doors[1].def == door_def
+      and plan.doors[1].is_secret == false
+      and plan.doors[1].secret == false)
+    assert(plan.doors[2].def == secret_def
+      and plan.doors[2].is_secret == true
+      and plan.doors[2].secret == true)
+    -- Link records stay intact: width 192, center/dir/line, no auto-secret.
+    assert(door_normal.width == 192 and door_normal.center == 256
+      and door_normal.dir == 2 and door_normal.line == y + 8
+      and door_normal.from == R and door_normal.to == other
+      and door_normal.is_secret == nil)
+    assert(door_secret.width == 192 and door_secret.center == 256
+      and door_secret.dir == 6 and door_secret.line == X - 8
+      and door_secret.is_secret == true)
+    assert(R.is_secret == nil and other.is_secret == nil,
+      "explicit door secret flag must not auto-mark rooms")
+
+    local dstats = TAK4_STORY_CONTEXT.door_stats(level)
+    assert(dstats.doors == 2 and dstats.secret == 1
+      and dstats.arch_frames == 0)
+    local logged = {}
+    gui.printf = function(fmt, ...)
+      logged[#logged + 1] = string.format(fmt, ...)
+    end
+    assert(TAK4_STORY_CONTEXT.summarize_doors(level) == 2)
+    assert((logged[#logged]:gsub("%s+$", "")) ==
+      "4TAK story doors: doors=2 secret=1 arch_frames=0")
+
+    -- Repeat render/render_openings must not duplicate picks, prefabs or stats.
+    local npicks, nfabs = #picks, #fabricated
+    TAK4_STORY_CONTEXT.render_chunk(level, R.story_chunks.floor[1], ctx)
+    TAK4_STORY_CONTEXT.render_openings(level, ctx, shell, plan)
+    assert(#picks == npicks and #fabricated == nfabs,
+      "story door emission must be idempotent")
+    assert(TAK4_STORY_CONTEXT.door_stats(level).doors == 2
+      and TAK4_STORY_CONTEXT.door_stats(level).secret == 1)
+
+    -- Base adapter/rooms stay untouched and never claim a story door plan.
+    assert(host.entities == nil and host.story_role == nil
+      and (host.story_chunks == nil
+        or next(host.story_chunks.floor or {}) == nil))
+    local bctx = TAK4_STORY_CONTEXT.base(level, host, {
+      grid = grid, grid_w = 4, grid_h = 4,
+    })
+    local bp = TAK4_STORY_CONTEXT.plan_shell(level, bctx, nil)
+    assert(#(bp.doors or {}) == 0 and #(bp.frames or {}) == 0)
+    assert(TAK4_STORY_CONTEXT.render_openings(level, bctx, nil) == nil)
+
+    _G.SEED_W, _G.SEED_H = saved_w, saved_h
+    TAK4_GEOMETRY = saved_geometry
+    Trans = saved_trans
+    PREFABS = saved_prefabs
+    Fab_pick = saved_fab_pick
+    Fabricate = saved_fabricate
+    if type(gui) == "table" then gui.printf = saved_printf end
+  end
+
   -- 6. Story floor/ceiling content: trim/sink bands, floor prefab footprint,
   -- ceiling lighting/fixtures through the shared bounded 4TAK_LIGHT helper,
   -- isolated deterministic surface streams, and guard/footprint validation.
@@ -1055,6 +1298,133 @@ do
     rawset(_G, "rand", saved_rand)
     TAK4_LIGHT = saved_light or rawget(_G, "TAK4_LIGHT")
     Ambient_push, Ambient_pop = saved_push, saved_pop
+  end
+
+  -- 7. Real shared door prefab asset: TAK4_Door_1 parses to one func_door
+  -- entity linked to a 192-wide leaf brush inside a 256-wide frame whose
+  -- jambs leave the story passage clear, with the normal wait/speed/angle
+  -- and door_action metadata used by base doorways.
+  do
+    if type(Fab_load_map) ~= "function" then
+      dofile("scripts/prefab_4TAK.lua")
+    end
+    local saved_game = rawget(_G, "GAME")
+    local saved_prefabs = rawget(_G, "PREFABS")
+    local saved_gui = rawget(_G, "gui")
+    local saved_key = rawget(_G, "Key_canonical_name")
+    local saved_bit = rawget(_G, "bit")
+    local saved_copy = rawget(table, "copy")
+    local saved_deep = rawget(table, "deep_copy")
+    local saved_tostr = rawget(table, "tostr")
+    local saved_determine = rawget(_G, "Fab_determine_bbox")
+    if not Fab_determine_bbox then
+      function Fab_determine_bbox(fab)
+        fab.bbox = { x1 = 0, y1 = 0, x2 = 0, y2 = 0, dx = 0, dy = 0,
+                     z1 = 0, z2 = 0, dz = 0 }
+      end
+    end
+
+    local function deep_copy(v)
+      if type(v) ~= "table" then return v end
+      local out = {}
+      for k, x in pairs(v) do out[k] = deep_copy(x) end
+      return out
+    end
+    if not table.copy then table.copy = deep_copy end
+    if not table.deep_copy then table.deep_copy = deep_copy end
+    if not table.tostr then table.tostr = function() return "{}" end end
+    if not bit then
+      bit = { band = function(a, b) return a & b end }
+    end
+    if not Key_canonical_name then
+      Key_canonical_name = function(name) return name end
+    end
+    GAME = { format = "4TAK", cached_mapfabs = {} }
+    gui = {
+      debugf = function() end,
+      printf = function() end,
+      load_text_file = function(path)
+        local f = assert(io.open(path, "rb"))
+        local text = f:read("*a")
+        f:close()
+        return text
+      end,
+    }
+    PREFABS = {}
+    dofile("games/4TAK/fabs/door/4TAK_door_1.lua")
+    local def = assert(PREFABS.TAK4_Door_1, "TAK4_Door_1 prefab missing")
+    assert(def.kind == "door" and def.door_action == "S1_OpenDoor"
+      and def.where == "edge" and def.seed_w == 2
+      and def.deep == 16 and def.over == 16 and def.bound_z2 == 144)
+    def.dir_name = "games/4TAK/fabs"
+    local fab = Fab_load_map(def)
+
+    local door_entities = {}
+    for _, E in ipairs(fab.entities) do
+      if E.id == "func_door" then door_entities[#door_entities + 1] = E end
+    end
+    assert(#door_entities == 1, "door prefab needs one func_door entity")
+    local door = door_entities[1]
+    assert(door.link_id and door.wait == "-1" and door.speed == "200"
+      and door.angle == 0 and door.key == nil,
+      "func_door must keep shared wait/speed/angle and no key by default")
+
+    local function bounds(B)
+      local x1, y1, x2, y2, z1, z2
+      for _, C in ipairs(B) do
+        if C.x then
+          if not x1 then
+            x1, x2 = C.x, C.x
+            y1, y2 = C.y, C.y
+          else
+            x1 = math.min(x1, C.x) ; x2 = math.max(x2, C.x)
+            y1 = math.min(y1, C.y) ; y2 = math.max(y2, C.y)
+          end
+        end
+        if C.b then z1 = z1 and math.min(z1, C.b) or C.b end
+        if C.t then z2 = z2 and math.max(z2, C.t) or C.t end
+      end
+      return x1, y1, x2, y2, z1, z2
+    end
+
+    local leaf, frame = nil, {}
+    for _, B in ipairs(fab.brushes) do
+      if B[1].link_entity == door.link_id then
+        leaf = B
+      elseif not B[1].link_entity and B[1].m == "solid" then
+        frame[#frame + 1] = B
+      end
+    end
+    assert(leaf, "func_door must own its linked leaf brush")
+    local lx1, ly1, lx2, ly2, lz1, lz2 = bounds(leaf)
+    assert(lx2 - lx1 == 192 and lx1 == 32 and lx2 == 224,
+      "door leaf must span the 192-wide story passage")
+    assert(lz1 == 0 and lz2 == 128, "door leaf height must fit 144 clear")
+    assert(ly2 - ly1 == 16, "door leaf thickness")
+
+    local min_x, max_x, left_jamb, right_jamb = 1e9, -1e9, nil, nil
+    for _, B in ipairs(frame) do
+      local bx1, by1, bx2, by2, bz1, bz2 = bounds(B)
+      min_x = math.min(min_x, bx1) ; max_x = math.max(max_x, bx2)
+      if bz1 == 0 and bz2 == 144 and bx2 - bx1 == 32 then
+        if bx2 == 32 then left_jamb = bx2 end
+        if bx1 == 224 then right_jamb = bx1 end
+      end
+    end
+    assert(max_x - min_x == 256, "door frame spans 256 around the link")
+    assert(left_jamb == 32 and right_jamb == 224
+      and right_jamb - left_jamb == 192,
+      "door frame jambs must leave the 192-wide passage clear")
+
+    PREFABS = saved_prefabs
+    GAME = saved_game
+    gui = saved_gui
+    Key_canonical_name = saved_key
+    bit = saved_bit
+    if saved_copy then table.copy = saved_copy else table.copy = nil end
+    if saved_deep then table.deep_copy = saved_deep else table.deep_copy = nil end
+    if saved_tostr then table.tostr = saved_tostr else table.tostr = nil end
+    Fab_determine_bbox = saved_determine
   end
 
   _G.SEEDS = saved_seeds

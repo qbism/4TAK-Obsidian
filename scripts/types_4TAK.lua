@@ -153,7 +153,37 @@
 ---@field doors? STOREY_LINK[] Door links.
 ---@field stair_cuts? table[] Stair-cut intervals on the stair-facing wall ({dir,line,u1,u2}) excluded from story windows.
 ---@field cells? STOREY_CELL[] All plate cells covered by this shell (entry/wing/annex).
----@field _story_plan? table Cached B2 shell plan (windows/frames/cut_walls).
+---@field _story_plan? STORY_SHELL_PLAN Cached shell plan (windows/doors/frames/cut_walls).
+
+---@class STORY_SHELL_PLAN
+---@field windows table[] Exposed boundary window prefab placements.
+---@field doors? STORY_DOOR_PLAN[] Planned kind="door" prefabs ({door,dir,line,center,width,z,floor_h,ceil_h,room,rctx,def,is_secret,secret}).
+---@field frames? STORY_DOOR_PLAN[] Fallback non-blocking arch frames used only when no story door prefab is available.
+---@field cut_walls STORY_WALL_RUN[] Wall runs after window cuts.
+---@field emitted? boolean True after render_openings emitted the plan once.
+
+---@class STORY_DOOR_PLAN
+---@field door STOREY_LINK Source story door link (never mutated).
+---@field dir integer
+---@field line number Wall centerline.
+---@field center number Along-wall center (192-wide passage; prefab frame spans 256).
+---@field width number 192.
+---@field z number Story floor elevation.
+---@field floor_h? number
+---@field ceil_h? number Ceiling/roof elevation used as door lintel.
+---@field room? ROOM|STOREY_ROOM Owning story room.
+---@field rctx? STORY_CONTEXT
+---@field def table Selected shared prefab definition (kind="door" or fallback arch).
+---@field material? string Story wall material for the prefab skin.
+---@field deep? number
+---@field over? number
+---@field is_secret? boolean Explicit secret flag from the link/door/prefab (no automatic assignment).
+---@field secret? boolean Mirror of is_secret.
+
+---@class STORY_DOOR_STATS
+---@field doors integer Emitted story door prefabs (func_door leaf + frame).
+---@field secret integer Emitted explicit-secret story doors.
+---@field arch_frames integer Emitted fallback arch frames.
 
 ---@class STORY_WALL_RUN
 ---@field dir integer
@@ -214,6 +244,11 @@
 ---@field trace_rect_clear? fun(LEVEL: table, R: ROOM|STOREY_ROOM, rect: table, z: number): boolean Trace-based footprint clearance check.
 ---@field plan_surface? fun(LEVEL: table, ctx: STORY_CONTEXT, chunk: STORY_CHUNK): STORY_SURFACE_PLAN? Deterministic floor/ceiling surface plan.
 ---@field render_surface? fun(LEVEL: table, ctx: STORY_CONTEXT, chunk: STORY_CHUNK): STORY_SURFACE_PLAN? Emit trim/content/lighting for a story chunk once.
+---@field plan_shell? fun(LEVEL: table, ctx: STORY_CONTEXT, shell: STORY_SHELL): STORY_SHELL_PLAN Deterministic window/door-prefab/fallback-frame shell plan (cached on shell._story_plan).
+---@field render_openings? fun(LEVEL: table, ctx: STORY_CONTEXT, shell: STORY_SHELL, plan?: STORY_SHELL_PLAN): STORY_SHELL_PLAN? Emit windows, story door prefabs/func_door leaves and fallback frames once.
+---@field door_transform? fun(door_plan: STORY_DOOR_PLAN): table? Story door prefab box transform (256x32 frame around the 192-wide link, base edge-door orientation).
+---@field door_stats? fun(LEVEL: table): STORY_DOOR_STATS
+---@field summarize_doors? fun(LEVEL: table): integer, integer, integer Emit concise `4TAK story doors: doors=%d secret=%d arch_frames=%d` line.
 
 ---@class ROOM
 ---@field id integer
@@ -376,7 +411,7 @@
 ---@field story_chunks STORY_CHUNKS Story-local chunk context containers (populated in stages B1/B2).
 ---@field story_edges STORY_EDGES Story-local edge context containers keyed by direction/line (populated in stages B1/B2).
 ---@field story_materials? table {wall,floor,ceil} materials captured from the host/theme.
----@field story_shell? STORY_SHELL Structural shell record (entry story room only) consumed by shared story render/window/door-frame pipeline (B2).
+---@field story_shell? STORY_SHELL Structural shell record (entry story room only) consumed by shared story render/window/door-prefab/func_door pipeline (B2 + door leaves).
 ---@field story_roof_slot? STORY_SLOT Annex roof/cap structural slot (annex room only).
 ---@field host_area? AREA Host base area.
 ---@field host? ROOM
@@ -419,7 +454,10 @@
 ---@field R1? ROOM|STOREY_ROOM Normal room-connection alias of from.
 ---@field R2? ROOM|STOREY_ROOM Normal room-connection alias of to.
 ---@field other_room? fun(self: STOREY_LINK, R: ROOM|STOREY_ROOM): ROOM|STOREY_ROOM Normal room-connection method.
----@field is_secret? boolean Secret link flag (default false; optional).
+---@field is_secret? boolean Secret link flag (default false; optional; explicit only, no automatic assignment).
+---@field secret? boolean Optional mirror of is_secret on story door links/buckets.
+---@field key? string Optional explicit key classname for future keyed story door prefabs.
+---@field door_key? string Optional door key alias (base door prefab convention).
 ---@field is_locked? boolean Locked flag (default derived from lock/locked; optional).
 ---@field locked? boolean Optional lock flag source.
 ---@field lock? table|boolean Optional lock record/goals or true.

@@ -12,8 +12,8 @@ PREFABS.TAK4_Stair_Lturn =
   shape  = "L",
   map_axis = "x",
   
-  seed_w = 1,
-  seed_h = 1,
+  seed_w = 2,
+  seed_h = 2,
   
   x_fit  = "stretch",
   y_fit  = "stretch",

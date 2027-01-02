@@ -1,5 +1,5 @@
 --
--- 4TAK curved stair, 64 unit rise
+-- 4TAK curved stair, 128 unit rise
 --
 
 PREFABS.TAK4_Curve_Stair =
@@ -18,8 +18,8 @@ PREFABS.TAK4_Curve_Stair =
   y_fit  = "stretch",
 
   bound_z1 = 0,
-  bound_z2 = 128,
+  bound_z2 = 256,
 
-  delta_h = 64,
+  delta_h = 128,
   needs_floor = true,
 }

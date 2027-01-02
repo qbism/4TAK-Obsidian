@@ -100,11 +100,13 @@ shaft edges. The east lift entry and south platform approach stay open.
   is 128x128 while the moving platform is 112x112, leaving 8 units of clearance
   per side.
 - **Straight stair (floors 1 to 2):** `TAK4_Stair_128_8`, at the west edge.
-- **Curve stairs (floors 1 to 2):** two `TAK4_Curve_Stair` 64-unit flights on
-  the west side, with a small intermediate landing at Z = 64.
+- **Curve stair (floors 1 to 2):** one 2x2-seed `TAK4_Curve_Stair` with a
+  128-unit rise on the west side; one flight reaches the upper storey.
 - **Spiral stair (floors 2 to 3):** `TAK4_Spiral_Stair`, on the west apron.
-- **L stair (floors 2 to 3):** `TAK4_Stair_Lturn`, on the south apron.
-- **U stair (floors 3 to 4):** `TAK4_Stair_Uturn`, on the west apron.
+- **L stair (floors 2 to 3):** the wide 2x2 `TAK4_Stair_Lturn` on the south
+  apron, with 128-wide treads and a 128x128 turning landing.
+- **U stair (floors 3 to 4):** the wide 2x2 `TAK4_Stair_Uturn` on the west
+  apron, with two 104-wide flights around a central guard wall.
 
 Entering the tower and the base of each route triggers a short on-screen
 description. Floor 1 shows a tower overview; individual stair messages sit on

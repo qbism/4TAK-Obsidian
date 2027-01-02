@@ -4,8 +4,14 @@ const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const {ents, plane, dot} = require('./parse');
 const log = fs.readFileSync(process.argv[3], 'utf8').split('RETRYING MAP').at(-1);
-const plans = [...log.matchAll(/4TAK storeys: (.+?) grid=128x128x192 xy=(-?\d+),(-?\d+)\.\.(-?\d+),(-?\d+) floors=(-?\d+)\/(-?\d+) clear=(\d+)\/(\d+) stair=(\d+)/g)];
+const plans = [...log.matchAll(/4TAK storeys: (.+?) grid=128x128x192 xy=(-?\d+),(-?\d+)\.\.(-?\d+),(-?\d+) floors=(-?\d+)\/(-?\d+) clear=(\d+)\/(\d+) stair=(\d+)(?: tower=(\d+))?/g)];
 assert(plans.length, 'No storey generated');
+const byTower = new Map();
+for (const plan of plans) {
+  const tower = Number(plan[11] || 1);
+  if (!byTower.has(tower)) byTower.set(tower, []);
+  byTower.get(tower).push(plan);
+}
 const world = ents.find(e => e.keys.classname === 'worldspawn');
 const solids = world.brushes.map(b => b.map(f => plane(f.pts)).filter(Boolean));
 const solid = p => solids.some(b => b.every(f => dot(f.n,p) <= f.d + 0.001));
@@ -16,22 +22,26 @@ function walk(x,y,z) {
     assert(!solid([x,y,z+h]), `blocked at ${x},${y},${z+h}`);
   probes++;
 }
-// A reroll may leave older stacks in the log. Retain the last ground
-// connection and all subsequent flights in that stack.
-const first = plans.findLastIndex(p => p[1].startsWith('ROOM_'));
-assert(first >= 0, 'missing ground stair');
-const stack = plans.slice(first);
-if (process.argv.includes('--three')) assert(stack.length>=2,'expected a third floor');
-const count = process.argv.find(v=>v.startsWith('--floors='));
-if (count) assert.equal(stack.length+1,Number(count.split('=')[1]));
-for (let i=1;i<stack.length;i++) {
-  const lower=stack[i-1],upper=stack[i];
-  assert.deepEqual(upper.slice(2,6),lower.slice(2,6),'misaligned floor plates');
-  assert.equal(upper[6],lower[7],'incorrect return flight elevation');
-  assert.equal(upper[10],lower[10],'misaligned stair directions');
-  assert.equal(upper[1].split(' -> ')[0],lower[1].split(' -> ').at(-1),'wrong departure room');
+// A reroll may leave older stacks in the log. Group each tower by its
+// tower id, then retain the last ground connection and flights above it.
+const towerStacks = [];
+for (const [tower, list] of [...byTower.entries()].sort((a,b) => a[0]-b[0])) {
+  const first = list.findLastIndex(p => p[1].startsWith('ROOM_'));
+  assert(first >= 0, `missing ground stair for tower ${tower}`);
+  const stack = list.slice(first);
+  if (process.argv.includes('--three')) assert(stack.length>=2,`expected a third floor for tower ${tower}`);
+  const count = process.argv.find(v=>v.startsWith('--floors='));
+  if (count) assert.equal(stack.length+1,Number(count.split('=')[1]),`wrong floor count for tower ${tower}`);
+  for (let i=1;i<stack.length;i++) {
+    const lower=stack[i-1],upper=stack[i];
+    assert.deepEqual(upper.slice(2,6),lower.slice(2,6),'misaligned floor plates');
+    assert.equal(upper[6],lower[7],'incorrect return flight elevation');
+    assert.equal(upper[10],lower[10],'misaligned stair directions');
+    assert.equal(upper[1].split(' -> ')[0],lower[1].split(' -> ').at(-1),'wrong departure room');
+  }
+  towerStacks.push({tower, stack});
 }
-function checkPlate([,path,...values],index) {
+function checkPlate([,path,...values],index,stack) {
 const returning = index > 0;
 const middle = index+1 < stack.length;
 const [x,y,X,Y,base,upper,below,above,dir] = values.map(Number);
@@ -97,38 +107,48 @@ for (const name of path.split(' -> ').slice(1)) {
 console.log(path);
 return {point,center:centers[0],other:(horizontal?x+X:y+Y)-centers[0],upper,base};
 }
-const plates=stack.map(checkPlate);
-const route=[];
-for (const [i,{point,center,other,upper,base}] of plates.entries()) {
-  if (!i) route.push([...point(center,384),base]);
-  else {
-    route.push([...point(other,240),base+96]);
-    route.push([...point(center,240),base+96]);
+const towerRoutes=[];
+for (const {tower,stack} of towerStacks) {
+  const plates=stack.map((plan,index)=>checkPlate(plan,index,stack));
+  const route=[];
+  for (const [i,{point,center,other,upper,base}] of plates.entries()) {
+    if (!i) route.push([...point(center,384),base]);
+    else {
+      route.push([...point(other,240),base+96]);
+      route.push([...point(center,240),base+96]);
+    }
+    route.push([...point(center,-128),upper]);
+    if (stack[i][1].split(' -> ').length===3) route.push([...point(other,-128),upper]);
   }
-  route.push([...point(center,-128),upper]);
-  if (stack[i][1].split(' -> ').length===3) route.push([...point(other,-128),upper]);
+  towerRoutes.push({tower,stack,plates,route});
 }
 const lastLog=log.slice(plans.at(-1).index);
-const key=lastLog.match(/4TAK upstairs key: (\S+) (\S+) xyz=(-?\d+),(-?\d+),(-?\d+)/);
-if (key) {
+const keys=[...lastLog.matchAll(/4TAK upstairs key: (\S+) (\S+) xyz=(-?\d+),(-?\d+),(-?\d+)/g)];
+for (const key of keys) {
   const matches=ents.filter(e=>e.keys.classname===key[1]);
   assert.equal(matches.length,1,'duplicate or missing upstairs key');
   assert.deepEqual(matches[0].keys.origin.split(' ').map(Number),key.slice(3).map(Number));
   const z=Number(key[5])-16;
   const target=[Number(key[3]),Number(key[4]),z];
-  const plate=plates.findIndex(p=>p.upper===z);
-  assert(plate>=0,'key is not on an upper floor');
-  const rooms=stack[plate][1].split(' -> ').slice(1);
-  const room=rooms.indexOf(key[2]);
-  assert(room>=0,'key room is on the wrong floor');
-  const index=route.findIndex(p=>p[2]===z)+room;
-  assert.equal(route[index][2],z);
-  walk(...target);
-  // Detour from the room centre and rejoin the same walking line.
-  route.splice(index+1,0,target,route[index]);
+  let placed=false;
+  for (const group of towerRoutes) {
+    const plate=group.plates.findIndex(p=>p.upper===z);
+    if (plate<0) continue;
+    const rooms=group.stack[plate][1].split(' -> ').slice(1);
+    const room=rooms.indexOf(key[2]);
+    if (room<0) continue;
+    const index=group.route.findIndex(p=>p[2]===z)+room;
+    assert.equal(group.route[index][2],z);
+    walk(...target);
+    // Detour from the room centre and rejoin the same walking line.
+    group.route.splice(index+1,0,target,group.route[index]);
+    placed=true;
+    break;
+  }
+  assert(placed,`key ${key[2]} is not on a matching upper floor`);
   console.log(key[0]);
 }
-if (process.argv.includes('--key')) assert(key,'expected an upstairs key');
+if (process.argv.includes('--key')) assert(keys.length,'expected an upstairs key');
 const crossing=log.match(/4TAK crossing: (\S+) -> (\S+) xy=(-?\d+),(-?\d+) dir=(\d+) floors=(-?\d+)\/(-?\d+)\/(-?\d+)/);
 if (process.argv.includes('--crossing')) assert(crossing,'expected a cross-room route');
 const crossingRoute=[];
@@ -150,10 +170,35 @@ if (crossing) {
   crossingRoute.splice(1,0,[x,y,top]);
   console.log(crossing[0]);
 }
+const bridges=[...log.matchAll(/4TAK bridge: bridge=(\d+) kind=tower-tower from=(\S+) to=(\S+) z=(-?\d+) width=(\d+) clear=(\d+) axis=(x|y) x1=(-?\d+) y1=(-?\d+) x2=(-?\d+) y2=(-?\d+)/g)];
+if (process.argv.includes('--bridge')) assert(bridges.length,'expected a tower-to-tower bridge');
+const bridgeRoutes=[];
+for (const bridge of bridges) {
+  const [id,from,to,zs,ws,cs,axis,x1s,y1s,x2s,y2s]=bridge.slice(1);
+  const z=Number(zs), x1=Number(x1s), y1=Number(y1s), x2=Number(x2s), y2=Number(y2s);
+  assert(/^STOREY_ROOM_/.test(from) && /^STOREY_ROOM_/.test(to),'bridge endpoints must be storey rooms');
+  assert.equal(Number(ws),192,'bridge must be 192 wide');
+  assert.equal(Number(cs),144,'bridge must have 144 clear');
+  assert(new RegExp(`NAV: bridge bridge=${id} links=\\d+ valid=true`).test(log),
+    `bridge ${id} failed nav validation`);
+  for (const offset of [-80,0,80]) {
+    for (let t=0;t<=1.0001;t+=0.25) {
+      const along = axis==='x'
+        ? [Math.round(x1+(x2-x1)*t), Math.round(y1+(y2-y1)*t)]
+        : [Math.round(x1+(x2-x1)*t), Math.round(y1+(y2-y1)*t)];
+      const x=axis==='x'?along[0]:along[0]+offset;
+      const y=axis==='x'?along[1]+offset:along[1];
+      walk(x,y,z);
+    }
+  }
+  console.log(bridge[0]);
+  bridgeRoutes.push([[x1,y1,z],[Math.round((x1+x2)/2),Math.round((y1+y2)/2),z],[x2,y2,z]]);
+}
 const output=process.argv.find(v=>v.startsWith('--route='));
 if (output) {
   const lines=[];
-  for (const path of [route,crossingRoute]) {
+  for (const path of [...towerRoutes.map(t=>t.route),crossingRoute,...bridgeRoutes]) {
+    if (!path.length) continue;
     const points=path.concat(path.slice(0,-1).reverse());
     lines.push(...points.map((p,i)=>(i?'W ':'S ')+p.join(' ')));
   }

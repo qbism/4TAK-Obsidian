@@ -128,6 +128,19 @@ for (const stop of elevator.stops) {
 }
 console.log(`PASS tower elevator: ${elevator.stops.length} stops, calls and riding selectors`);
 
+const trains = new Set(byClass("func_train").map((entity) => entity.keys.targetname));
+const movingButtons = entities.filter((entity) =>
+  (entity.keys.classname === "func_button" || entity.keys.classname === "func_trainbutton") &&
+  entity.keys.movewith);
+assert(movingButtons.length >= elevator.stops.length + 3,
+  `expected tower selectors plus freight cab selectors, found ${movingButtons.length} movewith buttons`);
+for (const button of movingButtons) {
+  assert.equal(button.keys.classname, "func_trainbutton",
+    `movewith button for ${button.keys.pathtarget} must use func_trainbutton, not ${button.keys.classname}`);
+  assert(trains.has(button.keys.movewith), `movewith button refers to missing train ${button.keys.movewith}`);
+}
+console.log(`PASS moving cab buttons: ${movingButtons.length} func_trainbutton entities locked to trains`);
+
 const platformHeight = String(checks.tower.platform.height);
 const platforms = byClass("func_plat").filter((entity) => entity.keys.height === platformHeight &&
   entity.keys.speed === "200" && entity.keys.wait === "3" && entity.keys.lip === "0" && entity.brushes > 0);

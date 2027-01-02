@@ -133,16 +133,24 @@ end
 -- Request height before adjoining ceilings, doors and sky planes are
 -- finalized. Only one room per map may request the additional clearance.
 function Mezzanine_plan_height(LEVEL,SEEDS,R)
-  if LEVEL.tak4_tower_area or not Mezzanine_is_enabled() or
-     not Mezzanine_room_is_eligible(R) or R.is_start or R.is_exit then return end
+  if not Mezzanine_is_enabled() or not Mezzanine_room_is_eligible(R)
+     or R.is_start or R.is_exit then return end
+  LEVEL.tak4_tower_rooms = LEVEL.tak4_tower_rooms or {}
+  LEVEL.tak4_tower_areas = LEVEL.tak4_tower_areas or {}
+  if LEVEL.tak4_tower_rooms[R] then return end
+  local used_groups = {}
+  for _,A in ipairs(LEVEL.tak4_tower_areas) do
+    if A.ceil_group then used_groups[A.ceil_group] = true end
+  end
   for _,A in ipairs(R.areas) do
     if A.mode=="floor" and A.floor_h and A.ceil_group and A.ceil_group.h
-       and not A.peer and #A.seeds>=22 then
+       and not A.peer and not used_groups[A.ceil_group] and #A.seeds>=22 then
       local top = math.max(A.ceil_group.h,A.floor_h+TAK4_STOREYS.height(A.floor_h))
       local plan = TAK4_STOREYS.find(SEEDS,A,mez_seed_usable,top)
       if plan and plan.turn then
         A.ceil_group.h = top
-        LEVEL.tak4_tower_area = A
+        LEVEL.tak4_tower_rooms[R] = A
+        table.insert(LEVEL.tak4_tower_areas,A)
         return
       end
     end
@@ -1220,31 +1228,54 @@ function Mezzanine_build_all(LEVEL, SEEDS)
 
   local built = 0
 
-  -- Allocate the best stack before spending the remaining budget on
-  -- open platforms. Keep the XY host in the legacy quest graph.
-  local best, host
+  -- Allocate up to the configured number of independent towers. Height-
+  -- planned rooms are preferred; a naturally tall room can still supply
+  -- a two-floor tower when the seed cannot host a switchback.
+  local tower_candidates = {}
   for _,R in ipairs(room_list) do
     if not R.is_start and not R.is_exit then
+      local best
       for _,A in ipairs(R.areas) do
         local plan = TAK4_STOREYS.find(SEEDS,A,mez_seed_usable)
         if plan and (not best or plan.score > best.score) then
-          best, host = plan, R
+          best = plan
+          best.planned = LEVEL.tak4_tower_rooms and LEVEL.tak4_tower_rooms[R] == A
         end
       end
+      if best then table.insert(tower_candidates,{room=R, plan=best}) end
     end
   end
-  if best and TAK4_DIAG.with_source("storey:"..host.name, function()
-    return TAK4_STOREYS.construct(LEVEL,SEEDS,host,best)
-  end) then
-    built = best.floors-1
-  else
-    host = nil
+  table.sort(tower_candidates,function(a,b)
+    local ap,bp = a.plan.planned and 1 or 0, b.plan.planned and 1 or 0
+    if ap ~= bp then return ap > bp end
+    if a.plan.score ~= b.plan.score then return a.plan.score > b.plan.score end
+    if a.room.tak4_upper_ticket ~= b.room.tak4_upper_ticket then
+      return a.room.tak4_upper_ticket > b.room.tak4_upper_ticket
+    end
+    return (a.room.name or "") < (b.room.name or "")
+  end)
+
+  local tower_hosts = {}
+  local selected = tower_candidates
+  local bridges = TAK4_STOREYS.plan_bridges(LEVEL,SEEDS,selected)
+  for _,c in ipairs(selected) do
+    local R,plan = c.room,c.plan
+    if TAK4_DIAG.with_source("storey:"..R.name, function()
+      return TAK4_STOREYS.construct(LEVEL,SEEDS,R,plan)
+    end) then
+      tower_hosts[R] = true
+      built = built + plan.floors - 1
+    end
   end
+  TAK4_STOREYS.build_bridges(LEVEL,SEEDS,bridges)
 
+  -- Tower floors no longer consume the generic mezzanine budget.
+  local mezz_built = 0
   for _, R in ipairs(room_list) do
-    if built >= MEZZANINE.max_per_level then break end
+    if mezz_built >= MEZZANINE.max_per_level then break end
 
-    if R ~= host and Mezzanine_try_room(LEVEL, SEEDS, R) then
+    if not tower_hosts[R] and Mezzanine_try_room(LEVEL, SEEDS, R) then
+      mezz_built = mezz_built + 1
       built = built + 1
     end
   end

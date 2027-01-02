@@ -37,9 +37,25 @@ and internal doorway are 192 wide. `LEVEL.storeys` records upper rooms and
 links. Navigation counts upper room nodes separately from stair nodes.
 Rewards and encounters use the upper floor and respect the divider jambs.
 
-The planner chooses at most one stack per level. `bool_tak4_mezzanine`
-controls the vertical pass. Each upper plate consumes a slot in the legacy
-platform budget; the budget limits extra mezzanines only.
+Every eligible room/site may become an independent tower; there is no
+configured tower-count limit. Tower count is separate from `tak4_storeys`
+(floors per tower) and from the legacy mezzanine budget. Each tower gets a stable record and its storey rooms
+keep global `STOREY_ROOM_N` names plus a tower id. Storey log lines include
+`tower=<id>` so `check_storeys.js` can group and validate each stack
+independently.
+
+Tower ground floors connect through the base room graph. Upper floors may also
+receive a direct tower bridge when two selected towers have backing rooms in
+the same unlocked component, adjacent host-room space, and matching absolute
+floor elevations. The bridge reserves 192-wide x 144-clear endpoints before
+walls, emits its deck, walls and roof, opens only the local wall segment, and
+projects a bidirectional NAV route. It is skipped when those conditions do not
+hold; no bridge is fabricated across a lock boundary. The legacy raised room
+crossing is now a collection (`LEVEL.tak4_crossings`, up to two non-overlapping
+instances), each with its own NAV route and validation.
+
+`bool_tak4_mezzanine` still controls the vertical pass. Generic mezzanines
+keep their own `max_per_level` budget; tower floors no longer consume it.
 
 ### Repeated storeys and switchbacks
 
@@ -131,7 +147,9 @@ attempt. It checks every emitted `4TAK portal:` line against map entities,
 flooring, clear 32x56 player hulls at both ends, and separation of every
 landing from every solid portal pad. Actual player touch/teleport transfer is
 an engine callback and is not exercised by the Pmove-only adapter; the
-compiled BSP entity lump and pad geometry are checked statically.
+compiled BSP entity lump and pad geometry are checked statically. Manual
+in-game testing has confirmed the paired teleporters transfer players; the
+automated dedicated-server touch-path test is still the follow-up.
 
 The Windows test requires VS 2022 x64, the matching `4TAK-dll/rerelease`
 headers and an installed `4TAKded.exe`, `baseq2/game_x64.dll` and base

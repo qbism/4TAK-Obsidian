@@ -734,7 +734,10 @@ each prefab bay prints the bay number and prefab name on-screen.
 A four-storey tower at the south end of the hall adds a working four-stop
 `func_train`/`trigger_elevator` freight lift, a two-floor `func_plat` platform
 between floors 2 and 3, and straight, curve, spiral, L and U stair routes
-between floors. Storey floors are 128 units apart. The lift and platform use
+between floors. Storey floors are 128 units apart. The L-turn and U-turn
+components are 2x2-seed prefabs: `TAK4_Stair_Lturn` has 128-wide treads and a
+128x128 landing, `TAK4_Stair_Uturn` has two 104-wide flights separated by a
+central guard wall, and `TAK4_Curve_Stair` is a single 128-rise flight. The lift and platform use
 the generated machinery wiring conventions; the README records which paths
 were checked and which still need a live in-game ride test.
 

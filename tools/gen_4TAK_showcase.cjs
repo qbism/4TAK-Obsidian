@@ -27,12 +27,11 @@ const SIGN_TEXTURE = "e1u1/yellow1_2";
 const STAIR_LANDING_DEPTH = 96;
 
 // Local tower coordinates. Floors are 128 units apart so one 128-rise
-// prefab flight reaches each next storey; the curve route uses two
-// 64-rise flights and an intermediate landing.
+// prefab flight reaches each next storey, including the curved stair.
 const TOWER = {
   x1: -384,
   x2: 768,
-  y1: -128,
+  y1: -256,
   y2: 832,
   core: { x1: 0, y1: 0, x2: 768, y2: 768 },
   floors: [0, 128, 256, 384],
@@ -766,10 +765,10 @@ function addTower(worldBrushes, entities, towerX, towerY, sourceFor) {
   // the next storey. Plates are split around the lift/platform shafts.
   for (const rect of rectsMinusHoles(core, [shaftHole])) slab(rect, floors[1]);
   slab({ x1: -192, y1: 128, x2: 0, y2: 320 }, floors[1]); // spiral 2 -> 3
-  slab({ x1: 192, y1: -128, x2: 448, y2: 0 }, floors[1]); // L stair 2 -> 3
+  slab({ x1: 192, y1: -256, x2: 576, y2: 0 }, floors[1]); // wide 2x2 L stair 2 -> 3
 
   for (const rect of rectsMinusHoles(core, [shaftHole, platformHole])) slab(rect, floors[2]);
-  slab({ x1: -128, y1: 448, x2: 0, y2: 576 }, floors[2]); // U stair 3 -> 4
+  slab({ x1: -256, y1: 320, x2: 0, y2: 576 }, floors[2]); // wide 2x2 U stair 3 -> 4
 
   for (const rect of rectsMinusHoles(core, [shaftHole])) slab(rect, floors[3]);
 
@@ -792,22 +791,18 @@ function addTower(worldBrushes, entities, towerX, towerY, sourceFor) {
   rail(platform.x, platform.y + platform.d, platform.x + platform.w, platform.y + platform.d + 8, floors[2]);
 
   // Stair families connecting the storeys. Sources retain their authored
-  // orientation; the curve route uses two 64-unit flights and a landing.
+  // orientation. The 128-rise curve stair reaches floor 2 in one flight.
   const stairCopies = [
     ["stairs/4TAK_128_8.map", "tower_straight", -128, 0, 0],
-    ["stairs/4TAK_curve_stair.map", "tower_curve_a", -384, 576, 0],
-    ["stairs/4TAK_curve_stair.map", "tower_curve_b", -192, 576, 64],
+    ["stairs/4TAK_curve_stair.map", "tower_curve", -192, 576, 0],
     ["stairs/4TAK_spiral_stair.map", "tower_spiral", -192, 128, 128],
-    ["stairs/4TAK_lturn.map", "tower_lturn", 320, -128, 128],
-    // The U-turn's openings touch source X=0; mirror it so they face core X=0.
-    ["stairs/4TAK_uturn.map", "tower_ustair", -128, 448, 256, { mirrorX: 64 }],
+    // Wide 2x2 turn stairs: L opens west/north; U opens twice on its west edge.
+    ["stairs/4TAK_lturn.map", "tower_lturn", 320, -256, 128],
+    ["stairs/4TAK_uturn.map", "tower_ustair", -256, 320, 256, { mirrorX: 128 }],
   ];
   for (const [file, prefix, x, y, z, options] of stairCopies) {
     copySourceMap(sourceFor(file), prefix, towerX + x, towerY + y, z, worldBrushes, entities, options);
   }
-  // Bridge from the first curve flight's top edge to the second flight's
-  // first step. 7 is the authored source offset of TAK4_Curve_Stair.
-  slab({ x1: -192, y1: 576, x2: -192 + 7.30756487891648, y2: 644 }, 64);
 
   // Four-storey freight elevator: one terminal path corner per floor,
   // one fixed landing call at each floor and one riding selector per stop.
@@ -899,14 +894,14 @@ function addTower(worldBrushes, entities, towerX, towerY, sourceFor) {
     "Platform: connects floors 2 and 3. Step on at floor 2; it rises to floor 3.");
   message(-124, 8, 0, -80, 120, 96,
     "Straight stair: floors 1 to 2 (TAK4_Stair_128_8)");
-  message(-380, 580, 0, -336, 700, 96,
-    "Curve stairs: floors 1 to 2 (two TAK4_Curve_Stair flights)");
-  message(200, -122, 128, 310, -80, 224,
-    "L stair: floors 2 to 3 (TAK4_Stair_Lturn)");
+  message(-244, 580, 0, -200, 700, 96,
+    "Curve stair: floors 1 to 2 (one 128-rise TAK4_Curve_Stair flight)");
+  message(208, -236, 128, 300, -136, 224,
+    "L stair: floors 2 to 3 (wide 2x2 TAK4_Stair_Lturn)");
   message(-180, 136, 128, -140, 312, 224,
     "Spiral stair: floors 2 to 3 (TAK4_Spiral_Stair)");
-  message(-122, 452, 256, -80, 572, 352,
-    "U stair: floors 3 to 4 (TAK4_Stair_Uturn)");
+  message(8, 340, 256, 80, 440, 352,
+    "U stair: floors 3 to 4 (wide 2x2 TAK4_Stair_Uturn)");
 
   for (const [index, floorZ] of floors.entries()) {
     const lightZ = index === floors.length - 1 ? roofZ - 20 : floorZ + 100;
@@ -1077,7 +1072,7 @@ function main() {
   const maxX = columns * CELL + BORDER * 2;
   const bayGridBottom = BORDER + rows * CELL;
   const towerX = Math.round((maxX - (TOWER.x2 - TOWER.x1)) / 2) - TOWER.x1;
-  const towerY = bayGridBottom + 640; // local y=-128 begins 512 below the bays
+  const towerY = bayGridBottom + 640; // local y=-256 begins 384 below the bays
   const maxY = towerY + TOWER.y2 + 256;
   const minX = 0;
   const minY = 0;
@@ -1392,6 +1387,16 @@ function main() {
       auditErrors.push(`source entity class ${cls} has no labelled demo or explicit coverage policy`);
     }
   }
+  for (const [file, source] of sourceMaps) {
+    for (const entity of source.entities) {
+      if (entity.keys.classname === "func_button" && entity.keys.movewith) {
+        auditErrors.push(`${file}: cab button uses func_button+movewith; use func_trainbutton so it stays locked to the car`);
+      }
+      if (entity.keys.classname === "func_trainbutton" && !entity.keys.movewith) {
+        auditErrors.push(`${file}: func_trainbutton has no movewith target`);
+      }
+    }
+  }
   const entityText = copiedEntities.join("\n");
   for (const target of ["gallery_teleport_ab", "gallery_teleport_ba"]) {
     if (!entityText.includes(`"target" "${target}"`) || !entityText.includes(`"targetname" "${target}"`)) {
@@ -1411,10 +1416,10 @@ function main() {
 
   const stairRoutes = [
     { name: "straight", floors: "1->2", local: [[-200, 64, 0], [32, 64, 128], [96, 64, 128]] },
-    { name: "curve", floors: "1->2", local: [[-404, 626, 0], [-216, 595, 64], [-188, 610, 80], [48, 580, 128]] },
+    { name: "curve", floors: "1->2", local: [[-212, 626, 0], [-24, 595, 128], [48, 580, 128]] },
     { name: "spiral", floors: "2->3", local: [[20, 238, 128], [-24, 236, 144], [-54, 284, 160], [-108, 296, 176], [-156, 266, 192], [-168, 212, 208], [-138, 164, 224], [-84, 152, 240], [-36, 182, 256], [-22, 206, 256], [20, 206, 256]] },
-    { name: "L", floors: "2->3", local: [[280, -92, 128], [380, -92, 192], [420, -40, 240], [420, 32, 256]] },
-    { name: "U", floors: "3->4", local: [[20, 484, 256], [-100, 478, 320], [-96, 548, 336], [-40, 548, 368], [-8, 548, 384], [32, 548, 384]] },
+    { name: "L", floors: "2->3", local: [[280, -176, 128], [400, -176, 192], [448, -88, 240], [448, -60, 256], [448, 32, 256]] },
+    { name: "U", floors: "3->4", local: [[20, 388, 256], [-60, 388, 304], [-180, 430, 320], [-80, 508, 352], [-20, 508, 384], [20, 508, 384]] },
   ].map((route) => ({
     name: route.name,
     floors: route.floors,

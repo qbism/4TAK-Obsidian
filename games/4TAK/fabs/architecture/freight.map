@@ -590,7 +590,7 @@
 }
 }
 {
-"classname" "func_button"
+"classname" "func_trainbutton"
 "angle" "90"
 "lip" "5"
 "wait" "1"
@@ -608,7 +608,7 @@
 }
 }
 {
-"classname" "func_button"
+"classname" "func_trainbutton"
 "angle" "90"
 "lip" "5"
 "wait" "1"
@@ -626,7 +626,7 @@
 }
 }
 {
-"classname" "func_button"
+"classname" "func_trainbutton"
 "angle" "90"
 "lip" "5"
 "wait" "1"

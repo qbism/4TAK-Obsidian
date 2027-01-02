@@ -1490,15 +1490,53 @@ function NavTAK4_build(LEVEL)
   ----------------------------------------------------------------
   -- Project both flights independently, then connect across the portal.
   -- Do not count a decorative or obstructed crossing as a shortcut.
-  local crossing = LEVEL.tak4_crossing
-  if crossing then
+  for _,bridge in ipairs(LEVEL.storeys and LEVEL.storeys.bridges or {}) do
+    local ids, valid = {}, true
+    local R, A = bridge.from.host, bridge.areaA
+    for j,P in ipairs(bridge.path) do
+      local id = add_node(P.x,P.y,P.z,R,A,0,"bridge:"..bridge.id..":"..j,true)
+      if not stand_ok(P.x,P.y,P.z) then valid=false end
+      ids[j] = id
+    end
+    local ends = {}
+    for _,spec in ipairs({{bridge.from,1},{bridge.to,#ids}}) do
+      local room,endid = spec[1],spec[2]
+      local N = nodes[ids[endid]]
+      local best,dist
+      for id in pairs(mezz_nodes) do
+        local M = nodes[id]
+        if M.storey == room and math.abs(M.z-N.z) <= 16 then
+          local d = (M.x-N.x)^2 + (M.y-N.y)^2
+          if d <= 192^2 and (not best or d<dist or (d==dist and id<best))
+             and link_ok(endid,id) then best,dist = id,d end
+        end
+      end
+      if best then ends[endid] = best else valid=false end
+    end
+    local route = {}
+    if ends[1] then table.insert(route,ends[1]) end
+    for _,id in ipairs(ids) do table.insert(route,id) end
+    if ends[#ids] then table.insert(route,ends[#ids]) end
+    for i=2,#route do
+      if not link_ok(route[i-1],route[i]) then valid=false ; break end
+    end
+    if valid then
+      for i=2,#route do add_link(route[i-1],route[i],LINK_WALK,0) end
+      bridge.route = route
+    end
+    gui.printf("NAV: bridge bridge=%d links=%d valid=%s\n",
+      bridge.id, valid and math.max(0,#route-1) or 0, tostring(valid))
+  end
+
+  for _,crossing in ipairs(LEVEL.tak4_crossings or {}) do
     local route = {}
     local valid = true
     for i,side in ipairs(crossing.sides) do
       local R = side.area.room
       local ids = {}
       for j,P in ipairs(side.path) do
-        local id = add_node(P.x,P.y,P.z,R,side.area,0,"cross:"..i..":"..j,true)
+        local id = add_node(P.x,P.y,P.z,R,side.area,0,
+          "cross:"..tostring(crossing.id or 1)..":"..i..":"..j,true)
         if not stand_ok(P.x,P.y,P.z) then valid=false end
         ids[j]=id
       end
@@ -1520,7 +1558,8 @@ function NavTAK4_build(LEVEL)
       for i=2,#route do add_link(route[i-1],route[i],LINK_WALK,0) end
       crossing.route=route
     end
-    gui.printf("NAV: elevated crossing links=%d valid=%s\n",#route-1,tostring(valid))
+    gui.printf("NAV: elevated crossing links=%d valid=%s id=%d\n",
+      math.max(0,#route-1),tostring(valid),crossing.id or 0)
   end
 
   local num_nodes = table.size(nodes)
@@ -1692,8 +1731,15 @@ function NavTAK4_build(LEVEL)
   -- Verify the final route with each lock's key withheld independently.
   -- Checking only the initial flood misses shortcuts that need another key.
   local issues, key_list = {}, {}
-  if crossing and (not crossing.route or not seen[crossing.route[1]]) then
-    table.insert(issues,"inaccessible elevated crossing")
+  for _,crossing in ipairs(LEVEL.tak4_crossings or {}) do
+    if not crossing.route or not seen[crossing.route[1]] then
+      table.insert(issues,"inaccessible elevated crossing "..tostring(crossing.id))
+    end
+  end
+  for _,bridge in ipairs(LEVEL.storeys and LEVEL.storeys.bridges or {}) do
+    if not bridge.route or not seen[bridge.route[1]] then
+      table.insert(issues,"inaccessible tower bridge "..tostring(bridge.id))
+    end
   end
   -- Probe the two standing lanes after all geometry has been emitted.
   -- Keep the static completion test independent of the callable platform.

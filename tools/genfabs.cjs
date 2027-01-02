@@ -480,30 +480,39 @@ stairStraight('half_8', 8, 16, { width: 64 })
 stairStraight('tread_8', 8, 16, { treadTex: HAZ })
 
 function stairL(name) {
-  const boxes = [slabFloor(),
-                 [0, 0, -16, 128, 16, 256, METAL], [112, 0, -16, 128, 128, 256, METAL],
-                 [0, 56, -16, 16, 128, 256, METAL], [0, 112, -16, 72, 128, 256, METAL],
-                 [0, 0, 256, 128, 128, 272, CEIL]]
-  for (let i = 0; i < 4; i++) boxes.push([i * 16, 0, 0, (i + 1) * 16, 56, (i + 1) * 16, METAL21])
-  boxes.push([64, 0, 0, 128, 64, 64, METAL21])
-  for (let i = 0; i < 4; i++) boxes.push([72, 64 + i * 16, 64, 128, 64 + (i + 1) * 16, 80 + i * 16, METAL21])
-  writeFab('stairs', name, boxes, [lightEnt(64, 64, 160)])
-  stairDef(name, 128, { shape: 'L', axis: 'x' })
+  // 2x2 seed footprint with 128-wide treads: first run climbs +X from
+  // the west entry, turns on a 128x128 landing, then climbs +Y to the
+  // north exit.
+  const boxes = [slabFloor(256, 256), slabCeil(256, 256, 256),
+                 [0, 0, 0, 256, 16, 256, METAL],
+                 [192, 16, 0, 256, 256, 256, METAL],
+                 [0, 144, 0, 64, 256, 256, METAL]]
+  for (let i = 0; i < 4; i++)
+    boxes.push([i * 16, 16, 0, (i + 1) * 16, 144, (i + 1) * 16, METAL21])
+  boxes.push([64, 16, 0, 192, 144, 64, METAL21])
+  for (let i = 0; i < 4; i++)
+    boxes.push([64, 144 + i * 16, 0, 192, 160 + i * 16, 80 + i * 16, METAL21])
+  boxes.push([64, 208, 0, 192, 256, 128, METAL21])
+  writeFab('stairs', name, boxes, [lightEnt(128, 112, 192)])
+  stairDef(name, 128, { sw: 2, sh: 2, shape: 'L', axis: 'x' })
 }
 stairL('lturn')
 
 function stairU(name) {
-  const boxes = [slabFloor(),
-                 [0, 0, -16, 128, 16, 256, METAL], [112, 0, -16, 128, 128, 256, METAL],
-                 [0, 112, -16, 128, 128, 256, METAL], [0, 56, -16, 16, 72, 256, METAL],
-                 [0, 0, 256, 128, 128, 272, CEIL]]
-  for (let i = 0; i < 4; i++) boxes.push([i * 24, 0, 0, (i + 1) * 24, 56, (i + 1) * 16, METAL21])
-  boxes.push([96, 0, 0, 128, 128, 64, METAL21])
+  // 2x2 seed footprint with two 104-wide flights around a central guard
+  // wall. Low entry and upper exit are both on the west edge.
+  const boxes = [slabFloor(256, 256), slabCeil(256, 256, 256),
+                 [0, 0, 0, 256, 16, 256, METAL],
+                 [240, 16, 0, 256, 240, 256, METAL],
+                 [0, 240, 0, 256, 256, 256, METAL],
+                 [0, 120, 0, 128, 136, 256, METAL]]
   for (let i = 0; i < 4; i++)
-    boxes.push([96 - (i + 1) * 24, 72, 64, 96 - i * 24, 128, 80 + i * 16, METAL21])
-  boxes.push([0, 56, 0, 96, 72, 16, METAL21])
-  writeFab('stairs', name, boxes, [lightEnt(64, 64, 192)])
-  stairDef(name, 128, { shape: 'U' })
+    boxes.push([i * 32, 16, 0, (i + 1) * 32, 120, (i + 1) * 16, METAL21])
+  boxes.push([128, 16, 0, 240, 240, 64, METAL21])
+  for (let i = 0; i < 4; i++)
+    boxes.push([96 - i * 32, 136, 0, 128 - i * 32, 240, 80 + i * 16, METAL21])
+  writeFab('stairs', name, boxes, [lightEnt(184, 128, 192)])
+  stairDef(name, 128, { sw: 2, sh: 2, shape: 'U' })
 }
 stairU('uturn')
 

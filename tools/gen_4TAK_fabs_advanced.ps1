@@ -19,7 +19,7 @@ function New-WorldMap {
 }
 
 #----------------------------------------------------------------
-# curved stairs, 64 rise, half turn
+# curved stairs, 128 rise, half turn, 2x2 seeds
 #----------------------------------------------------------------
 
 $m = New-WorldMap
@@ -30,7 +30,7 @@ $cx = 96; $cy = 0; $r1 = 32; $r2 = 96
 for ($i = 0; $i -lt 8; $i++) {
   $a1 = [math]::PI * (1 - $i / 8)
   $a2 = [math]::PI * (1 - ($i + 1) / 8)
-  $zt = ($i + 1) * 8
+  $zt = ($i + 1) * 16
 
   $pts = @(
     ($cx + $r1 * [math]::Cos($a1)), ($cy + $r1 * [math]::Sin($a1)),
@@ -49,7 +49,7 @@ Save-TAK4Map $map (Join-Path $root 'stairs\4TAK_curve_stair.map')
 
 Write-Manifest (Join-Path $root 'stairs\4TAK_curve_stair.lua') @'
 --
--- 4TAK curved stair, 64 unit rise
+-- 4TAK curved stair, 128 unit rise
 --
 
 PREFABS.TAK4_Curve_Stair =
@@ -68,9 +68,10 @@ PREFABS.TAK4_Curve_Stair =
   y_fit  = "stretch",
 
   bound_z1 = 0,
-  bound_z2 = 128,
+  bound_z2 = 256,
 
-  delta_h = 64,
+  delta_h = 128,
+  needs_floor = true,
 }
 '@
 

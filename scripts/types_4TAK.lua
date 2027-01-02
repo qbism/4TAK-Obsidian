@@ -1,0 +1,315 @@
+---@meta
+
+-- 4TAK data contract annotations (documentation only; no runtime behavior).
+-- Mirrors docs/4TAK-data-contracts.md. This file is not imported by
+-- scripts/obsidian.lua; it is a LuaCATS/EmmyLua annotation source only.
+-- Required vs optional marks the contract as created by the generator;
+-- '?' fields are optional or assigned later in the lifecycle.
+
+---@class Z_SPAN
+---@field z1 number
+---@field z2 number
+---@field floor_h? number
+---@field owner any
+---@field kind string
+---@field name? string
+---@field area? AREA
+---@field cell? STOREY_CELL
+---@field space? TAK4_SPACE
+
+---@class SEED
+---@field sx integer
+---@field sy integer
+---@field x1 number
+---@field y1 number
+---@field x2 number
+---@field y2 number
+---@field mid_x? number
+---@field mid_y? number
+---@field name? string
+---@field diagonal? integer
+---@field top? SEED
+---@field bottom? SEED
+---@field is_dead? boolean
+---@field area? AREA Legacy base compatibility alias; use base_area().
+---@field room? ROOM
+---@field z_spans? Z_SPAN[]
+---@field spaces? TAK4_SPACE[]
+---@field floor_h? number
+---@field ceil_h? number
+---@field floor_mat? string
+---@field ceil_mat? string
+---@field edge? table<integer,table>
+---@field chunk? table
+---@field must_walk? boolean
+---@field tak4_crossing? table<integer,boolean>
+---@field tak4_route_open? table<integer,boolean>
+
+---@class AREA
+---@field id integer
+---@field name string
+---@field mode string
+---@field is_outdoor? boolean
+---@field is_boundary? boolean
+---@field is_dead? boolean
+---@field room? ROOM
+---@field zone? table
+---@field seeds SEED[]
+---@field svolume number
+---@field neighbors AREA[]
+---@field corner_neighbors AREA[]
+---@field edges table[]
+---@field conns? table[]
+---@field inner_points table[]
+---@field floor_h? number
+---@field ceil_h? number
+---@field floor_mat? string
+---@field ceil_mat? string
+---@field floor_side? string
+---@field ceil_side? string
+---@field lighting? number
+---@field border_type? string
+---@field peer? AREA
+---@field ceil_group? table
+---@field floor_group? table
+---@field is_natural_park? boolean
+---@field is_porch? boolean
+
+---@class ROOM
+---@field id integer
+---@field name string
+---@field is_dead? boolean
+---@field is_hallway? boolean
+---@field is_outdoor? boolean
+---@field is_cave? boolean
+---@field is_park? boolean
+---@field is_natural_park? boolean
+---@field is_street? boolean
+---@field is_start? boolean
+---@field is_exit? boolean
+---@field is_secret? boolean
+---@field is_grown? boolean
+---@field areas AREA[]
+---@field seeds SEED[]
+---@field sx1? integer
+---@field sy1? integer
+---@field sx2? integer
+---@field sy2? integer
+---@field sw? number
+---@field sh? number
+---@field svolume number
+---@field size_limit? number
+---@field floor_limit? number
+---@field conns table[]
+---@field internal_conns table[]
+---@field goals table[]
+---@field weapons table[]
+---@field items table[]
+---@field closet_items table[]
+---@field mon_spots table[]
+---@field item_spots table[]
+---@field big_spots table[]
+---@field entry_spots table[]
+---@field important_spots table[]
+---@field floor_chunks table[]
+---@field ceil_chunks table[]
+---@field liquid_chunks table[]
+---@field closets table[]
+---@field stairs table[]
+---@field joiners table[]
+---@field pieces table[]
+---@field cages table[]
+---@field traps table[]
+---@field triggers table[]
+---@field aversions table
+---@field floor_mats table
+---@field ceil_mats table
+---@field floor_groups table
+---@field ceil_groups table
+---@field solid_ents table[]
+---@field locked_fences table[]
+---@field scenic_fences table
+---@field quest? table
+---@field zone? table
+---@field theme? table
+---@field main_tex? string
+---@field light_level? string
+---@field grow_parent? ROOM
+---@field mezzanines? MEZZANINE[]
+---@field tak4_role? string
+---@field tak4_plan? table
+---@field tak4_flow? table
+
+---@class STOREY_CELL
+---@field sx integer
+---@field sy integer
+---@field sz integer
+---@field room ROOM|STOREY_ROOM
+---@field floor_h number
+---@field ceil_h number
+---@field area AREA
+---@field seed SEED
+---@field space? TAK4_SPACE
+
+---@class STOREY_ROOM
+---@field id integer
+---@field name string
+---@field level integer
+---@field cells STOREY_CELL[]
+---@field floor_h number
+---@field ceil_h number
+---@field host? ROOM
+---@field tower? STOREY_TOWER
+---@field is_story_room boolean
+---@field annex? boolean
+---@field svolume number
+---@field areas AREA[]
+---@field conns table[]
+---@field goals table[]
+---@field stairs table[]
+---@field mon_spots table[]
+---@field item_spots table[]
+---@field big_spots table[]
+---@field entry_spots table[]
+---@field important_spots table[]
+---@field exposure? TAK4_EXPOSURE
+---@field cell_count? integer
+---@field has_open_edges? boolean
+---@field has_yard_edges? boolean
+---@field has_sky_edges? boolean
+---@field entities? integer
+
+---@class STOREY_LINK
+---@field kind string "stair"|"door"|"bridge"|"crossing"
+---@field from? ROOM|STOREY_ROOM
+---@field to? ROOM|STOREY_ROOM
+---@field id? integer
+---@field width? number
+---@field dir? integer
+---@field center? number
+---@field line? number
+---@field floor_h? number
+---@field base_h? number
+---@field steps? integer
+---@field seeds? table
+---@field departure? number
+---@field path? table[]
+---@field top_node? integer
+---@field bottom_node? integer
+---@field route? integer[]
+---@field z? number
+---@field z2? number
+---@field cells? table[]
+---@field sides? table[]
+---@field top? number
+---@field lo? number
+---@field roof? number
+---@field x? number
+---@field y? number
+
+---@class STOREY_TOWER
+---@field id integer
+---@field host ROOM
+---@field host_name string
+---@field plan table
+---@field floors integer
+---@field base number
+---@field top number
+---@field rooms STOREY_ROOM[]
+---@field links STOREY_LINK[]
+---@field exit_room? STOREY_ROOM
+
+---@class LEVEL_STOREYS
+---@field rooms STOREY_ROOM[]
+---@field links STOREY_LINK[]
+---@field towers STOREY_TOWER[]
+---@field bridges? STOREY_LINK[]
+
+---@class MEZZANINE
+---@field id integer
+---@field name string
+---@field kind string
+---@field room ROOM
+---@field area AREA
+---@field seeds SEED[]
+---@field x1 number
+---@field y1 number
+---@field x2 number
+---@field y2 number
+---@field floor_h number
+---@field ceil_h number
+---@field base_h number
+---@field slab_bottom number
+---@field stair_dir? integer
+---@field stair_dirs? integer[]
+---@field stair_steps? integer
+---@field stair_width? number
+---@field rise? number
+---@field open_x1? number
+---@field open_y1? number
+---@field open_x2? number
+---@field open_y2? number
+---@field support_posts? integer
+---@field freight? table
+---@field occupants? table[]
+---@field connector? STOREY_LINK
+---@field doors? STOREY_LINK[]
+---@field door? STOREY_LINK
+---@field entry? STOREY_ROOM
+---@field exit_room? STOREY_ROOM
+---@field room_at? fun(px: number, py: number): STOREY_ROOM
+
+---@class TAK4_SPACE
+---@field id integer
+---@field seed SEED
+---@field sx integer
+---@field sy integer
+---@field x1 number
+---@field y1 number
+---@field x2 number
+---@field y2 number
+---@field area? AREA
+---@field room? ROOM|STOREY_ROOM
+---@field kind string
+---@field owner any
+---@field source string
+---@field span Z_SPAN
+---@field z1 number
+---@field z2 number
+---@field floor_h? number
+---@field ceil_h number
+---@field tower? STOREY_TOWER
+---@field level? integer
+
+---@class TAK4_VERTICAL_INDEX
+---@field spaces TAK4_SPACE[]
+---@field by_seed table<SEED,TAK4_SPACE[]>
+---@field by_area table<AREA,TAK4_SPACE[]>
+
+---@class TAK4_EXPOSURE
+---@field dirs table<integer,string> "open"|"sky"|"yard"
+---@field has_open boolean
+---@field has_yard boolean
+---@field has_sky boolean
+
+---@class TAK4_FIXTURE
+---@field x number
+---@field y number
+---@field X number
+---@field Y number
+---@field z1? number
+---@field z2? number
+
+---@class TAK4_MOVER
+---@field x number
+---@field y number
+---@field X number
+---@field Y number
+---@field z1? number
+---@field z2? number
+---@field id string
+
+---@class TAK4_ROUTE
+---@field seeds SEED[]
+---@field z number
+---@field stops? table<integer,boolean>

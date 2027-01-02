@@ -1,5 +1,11 @@
 root = true
 
+[*]
+end_of_line = lf
+
+[*.{ps1,psm1,psd1,bat,cmd}]
+end_of_line = crlf
+
 [*.{cc,h}]
 indent_style = space
 indent_size = 4

@@ -17,6 +17,9 @@ commands/fixtures and historical results are in
 [docs/4TAK-vertical-results.md](docs/4TAK-vertical-results.md).
 For repository structure, pipeline order, contracts and common commands, see
 [AGENTS.md](AGENTS.md).
+Repository organization status, line-ending policy and deferred refactors are
+tracked in
+[docs/4TAK-organization-status.md](docs/4TAK-organization-status.md).
 Prefab-clearance curation and follow-up checks are tracked in
 [`docs/4TAK-prefab-curation.md`](docs/4TAK-prefab-curation.md).
 

@@ -18,6 +18,7 @@
 --
 ------------------------------------------------------------------------
 
+-- Core definitions, geometry and shared utilities
 gui.import("defs")
 gui.import("shapes")
 gui.import("util")
@@ -25,10 +26,14 @@ gui.import("brush")
 gui.import("prefab")
 gui.import("prefab_4TAK")
 gui.import("geometry_4TAK")
+
+-- 4TAK facility, machinery, navigation and shared autodetail helpers
 gui.import("facility_4TAK")
 gui.import("machinery_4TAK")
-gui.import("nav_4TAK")gui.import("autodetail")
+gui.import("nav_4TAK")
+gui.import("autodetail")
 
+-- Seed grid, vertical ownership index and horizontal layout
 gui.import("seed")
 gui.import("vertical_4TAK")
 --gui.import("shapes")
@@ -37,6 +42,7 @@ gui.import("area")
 gui.import("connect")
 gui.import("quest")
 
+-- Terrain, decoration, rooms, storeys and gameplay generation
 gui.import("automata")
 gui.import("cave")
 gui.import("layout")
@@ -54,6 +60,8 @@ gui.import("title_gen")
 gui.import("level")
 
 gui.import("script_manager")
+
+-- scripts/types_4TAK.lua is annotation-only (comments) and is not imported.
 
 gui.set_import_dir("data/text/")
 

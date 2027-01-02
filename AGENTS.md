@@ -15,6 +15,13 @@ doc before editing.
   log markers and checkers.
 - [Vertical results](docs/4TAK-vertical-results.md) - historical verification
   snapshots.
+- [Organization status](docs/4TAK-organization-status.md) - organization
+  work-item status, line-ending policy and deferred refactor triggers.
+- [Data contracts](docs/4TAK-data-contracts.md) - current SEED/AREA/ROOM/
+  STOREY_ROOM/MEZZANINE/TAK4_VERTICAL/TAK4_FACILITY/TAK4_ROOMS schemas,
+  ownership/lifecycle phases, base-vs-story rules and naming/import hygiene.
+  LuaCATS/EmmyLua annotations live in `scripts/types_4TAK.lua` (comment-only,
+  not imported by `scripts/obsidian.lua`).
 - [Gameplay balance](docs/4TAK-gameplay-balance.md),
   [city fixes](docs/4TAK-city-fixes.md) and other `docs/4TAK-*.md` topic notes.
 - [4TAKbrush tools](tools/4TAKbrush/README.md) - map parser and Node checkers.
@@ -28,7 +35,8 @@ doc before editing.
 | `scripts/obsidian.lua` | Import manifest and generator startup. Scripts are loaded with `gui.import` in order into one shared global environment; there is no `require`. |
 | `scripts/seed.lua`, `area.lua`, `room.lua`, `connect.lua` | Seed grid, areas/chunks/edges, base room class, connections, floor/ceiling heights and room layout. |
 | `scripts/grower.lua`, `shapes.lua`, `cave.lua`, `layout.lua`, `render.lua` | Horizontal growth, cave/terrain generation, decoration/placement, geometry rendering and streets. |
-| `scripts/vertical_4TAK.lua` | z-space index, `base_area()`/`area_at(z)`/`space_at(z)` ownership queries and room-view helpers. |
+| `scripts/vertical_4TAK.lua` | `TAK4_VERTICAL` z-space index, `base_area()`/`area_at(z)`/`space_at(z)`/`storey_at(z)` ownership queries, and the `TAK4_ROOMS` base/storey iteration, links and exposure facade. |
+| `scripts/types_4TAK.lua` | Documentation-only LuaCATS/EmmyLua record annotations mirroring `docs/4TAK-data-contracts.md`; comments only, not imported at runtime. |
 | `scripts/mezzanine.lua`, `storeys_4TAK.lua` | Legacy mezzanine pass, storey towers, galleries, stairs, bridges and crossings. |
 | `scripts/nav_4TAK.lua`, `machinery_4TAK.lua`, `facility_4TAK.lua` | Navigation/flood/progression, freight and machinery, facility themes/props/routes. |
 | `scripts/quest.lua`, `monster.lua`, `item.lua`, `arc_4TAK.lua`, `ambience_4TAK.lua` | Quests/reachability/layout metrics, encounter and pickup placement, encounter arc/interest, ambience. |
@@ -36,9 +44,10 @@ doc before editing.
 | `scripts/geometry_4TAK.lua`, `prefab_4TAK.lua`, `prefab.lua` | Brush/geometry helpers and prefab definitions/selection. |
 | `games/4TAK/` | Game data: themes/materials, monsters/weapons/pickups, params, levels, prefabs/fabs, showcase. |
 | `source/` | C++ generator/export code (including `4TAK_map.cc`, checker headers). |
-| `tools/4TAKbrush/` | Node map checkers, Lua unit tests, Slice/Trench-style map inspection helpers and fixtures. |
+| `tools/4TAKbrush/` | Node map checkers, Lua unit tests, map inspection helpers; durable fixtures live in `tools/4TAKbrush/fixtures/`. |
+| `tools/4TAK-check.ps1` | Official isolated single-run/smoke runner; writes artifacts and `report.json`. |
 | `tools/traversal/` | Dedicated-server Pmove route replay. |
-| `tools/seed_sweep.ps1` | Scratch-runner seed sweep/compile harness. |
+| `tools/seed_sweep.ps1` | Multi-seed sweep/compile harness over a scratch runner template. |
 | `tools/gen*.ps1`, `tools/genfabs.cjs`, etc. | Asset/prefab/gallery generators. Do not hand-edit generated outputs when a generator exists. |
 
 ## Generation pipeline
@@ -143,21 +152,31 @@ From the repository root unless noted. See
 checker flags.
 
 ```powershell
+# Smoke: Lua unit tests + quick Deanship generation + report.json
+.\tools\4TAK-check.ps1 -Smoke
+
+# Single isolated run: generation-only or real q2tool compile + checks
+.\tools\4TAK-check.ps1 -Seed Deanship -Quick -OutDir out\quick
+.\tools\4TAK-check.ps1 -Seed Deanship -Compile -Checks -OutDir out\deanship
+.\tools\4TAK-check.ps1 -Seed Deanship -Fixture bridge_fixture -Compile -Tag bridge
+
 # Standalone Lua unit tests (Lua 5.4)
 lua tools/4TAKbrush/test_vertical.lua
 lua tools/4TAKbrush/test_bridges.lua
 lua tools/4TAKbrush/test_city.lua
 
-# Seed sweep / compile in a scratch runner (not the working tree)
+# Multi-seed sweep / compile in the template scratch runner
 .\tools\seed_sweep.ps1 -Seeds Deanship -Compile
 
-# Export checks against the scratch runner's final map/log
-node tools/4TAKbrush/check_storeys.js "$r\leakcheck_build\maps\4TAK_01.map" "$r\LOGS.txt" --key "--route=$r\route.txt"
-node tools/4TAKbrush/check_balance.js "$r\leakcheck_build\maps\4TAK_01.map" --check
-node tools/4TAKbrush/check_portals.js "$r\leakcheck_build\maps\4TAK_01.map" "$r\LOGS.txt"
+# Export checks against an artifact directory (map/log from the same run)
+$o = "out\deanship"
+$map = "$o\maps\4TAK_01"
+node tools/4TAKbrush/check_storeys.js "$map.map" "$o\LOGS.txt" --key "--route=$o\route.txt"
+node tools/4TAKbrush/check_balance.js "$map.map" --check
+node tools/4TAKbrush/check_portals.js "$map.map" "$o\LOGS.txt"
 
 # Dedicated-server movement replay of routes emitted by check_storeys.js
-.\tools\traversal\test.ps1 -Bsp "$r\leakcheck_build\maps\4TAK_01.bsp" -Route "$r\route.txt"
+.\tools\traversal\test.ps1 -Bsp "$map.bsp" -Route "$o\route.txt"
 
 # Regenerate storey prefab kit assets
 node tools/genfabs.cjs --storeys-only
@@ -171,14 +190,19 @@ Check `leakcheck.status.txt` (`phase`, `check_errors`), the final attempt in
 ## Conventions and gotchas
 
 - **Shared global Lua environment**: add new scripts to `scripts/obsidian.lua`
-  imports in dependency order. Most module APIs are global tables/functions
-  (`TAK4_STOREYS`, `TAK4_VERTICAL`, `TAK4_FACILITY`, `ROOM_CLASS`, ...);
-  keep helpers `local` and prefer module-prefixed names over generic globals.
+  imports (one `gui.import` per line, dependency order). Most module APIs are
+  global tables/functions (`TAK4_STOREYS`, `TAK4_VERTICAL`, `TAK4_ROOMS`,
+  `TAK4_FACILITY`, `ROOM_CLASS`, ...); keep helpers `local` and prefer
+  module-prefixed names over generic globals. Record/naming rules live in
+  [data contracts](docs/4TAK-data-contracts.md); mass renames and file splits
+  are deferred until the migration lands.
 - **Line endings**: repo files have mixed CRLF/LF, notably `render.lua`.
   Preserve existing bytes/EOLs when editing; check with
   `git -c core.whitespace=cr-at-eol diff --check`.
-- **Test fixtures stay out of production scripts**: append fixtures only in a
-  fresh scratch runner copy; use `tools/4TAKbrush/` for durable tests.
+- **Test fixtures stay out of production scripts**: put durable fixtures in
+  `tools/4TAKbrush/fixtures/` and inject them with
+  `tools/4TAK-check.ps1 -Fixture <name>` into the isolated runner; never patch
+  working-tree scripts or game data.
 - **Logs are contracts**: `check_storeys.js` and other checkers parse stable
   prefixes (`4TAK storeys:`, `4TAK annex:`, `4TAK bridge:`, `4TAK crossing:`,
   `4TAK upstairs key:`). Keep formatting compatible or update checkers/tests.

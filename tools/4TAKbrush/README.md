@@ -105,9 +105,13 @@ For blocked routes, compare `NAV WARNING:` sample coordinates and
 The checker also validates upper-gallery cells/doors/roofs and stair
 bridges (via `4TAK annex:` and `z2=/stair=` fields); add `--bridge` for
 the bridge fixture assertions, including withheld-key reachability. The
-scratch `stair_bridge_fixture.lua` supplies a Deanship stair bridge test.
-See [vertical test instructions](../../docs/4TAK-vertical-testing.md) for
-commands, fixture injection and the full fixture catalog.
+fixture `fixtures/stair_bridge_fixture.lua` supplies a Deanship stair bridge
+test. Inject fixtures with `tools/4TAK-check.ps1 -Fixture stair_bridge_fixture`
+in a fresh isolated scratch runner; single runs also write `report.json` and
+copied map/log artifacts under `-OutDir`. See
+[vertical test instructions](../../docs/4TAK-vertical-testing.md) for the
+runner/smoke options, report fields, fixture injection and the full fixture
+catalog (`fixtures/bridge_fixture.lua` and `fixtures/stair_bridge_fixture.lua`).
 
 ### Rotating-brush checks (in the generator, no standalone script)
 

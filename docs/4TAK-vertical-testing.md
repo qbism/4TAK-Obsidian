@@ -9,14 +9,19 @@ gameplay verification. Durable rules are in
 
 - **Node.js 22+** for `tools/4TAKbrush/*.js` (plain CommonJS, no npm install).
 - **Lua 5.4** for standalone unit tests, run from the repository root.
-- **q2tool / q2tools-220** for BSP compile and leak checks. `seed_sweep.ps1`
-  reads `TAK4TOOL`, `TAK4TOOL_FLAGS`, `TAK4_BASEDIR` and `TAK4_GAMEDIR`.
+- **q2tool / q2tools-220** for BSP compile and leak checks. For `-Compile`,
+  `tools/4TAK-check.ps1` uses `TAK4TOOL` (if set and present), then
+  `C:\Users\PC\quake2\q2tool.exe`; `TAK4TOOL_FLAGS`, `TAK4_BASEDIR` and
+  `TAK4_GAMEDIR` can override the defaults.
 - **VS 2022 x64, 4TAK-dll headers and a 4TAKded installation** for the Pmove
   replay in `tools/traversal/test.ps1` (see below for overrides).
-- A **scratch runner copy** of the generator (`obsidian-headless.exe`, scripts
-  and games) for seed sweeps and fixtures. The default used by
-  `tools/seed_sweep.ps1` is `%TEMP%\opencode\4TAKchecks-single`. Do not test
-  fixture overrides against the working tree.
+- A **scratch runner template** (`obsidian-headless.exe`, scripts and games).
+  Default: `%TEMP%\opencode\4TAKchecks-single`. For single runs and fixtures,
+  `tools/4TAK-check.ps1` copies the template to a fresh isolated
+  `%TEMP%\opencode\4TAK-run-*`, refreshes working-tree scripts/games/data
+  (and language/misc/ports/presets/theme/addons/modules), and removes it
+  afterwards unless `-KeepRunner`. It never modifies the working tree.
+  `tools/seed_sweep.ps1` runs directly in the template runner.
 
 ## 1. Standalone Lua unit tests
 
@@ -37,10 +42,53 @@ lua tools/4TAKbrush/test_city.lua
 These tests stub `gui`/`GAME` and use synthetic seeds; they do not run a real
 generation or emit geometry.
 
+`tools/4TAK-check.ps1 -Smoke` runs all three tests plus one quick Deanship
+generation, reports pass/fail, and writes `report.json` + `lua-tests.log`.
+Lua is auto-detected from `lua` on PATH or `%TEMP%\opencode\wave_lua.exe`;
+override with `-Lua <path>`.
+
 ## 2. Generation and compile
 
-`tools/seed_sweep.ps1` rewrites the scratch runner's seed override, runs
-headless generation, classifies failures, and optionally compiles BSPs:
+### Single runs and smoke (`4TAK-check.ps1`)
+
+`tools/4TAK-check.ps1` is the standard single-run entry point. It syncs the
+working tree into a fresh isolated scratch runner, injects the seed (and
+optional fixture) only there, writes artifacts and a compact `report.json`
+under `-OutDir`, and exits nonzero on failure:
+
+```powershell
+.\tools\4TAK-check.ps1 -Smoke                  # Lua tests + quick Deanship
+.\tools\4TAK-check.ps1 -Seed Deanship -Quick   # generation-only (default)
+.\tools\4TAK-check.ps1 -Seed Deanship -Compile # real q2tool BSP/leak compile
+.\tools\4TAK-check.ps1 -Seed Deanship -Compile -Checks -OutDir out\deanship
+.\tools\4TAK-check.ps1 -Seed Deanship -Fixture bridge_fixture -Compile -Tag bridge
+```
+
+- `-Quick` (default) points q2tool at a nonexistent path: generation and
+  internal checks run, but BSP compile/leaks are not tested and the expected
+  `compilation failed` check error is excluded from `effectiveErrors` and
+  failure classification. `-Compile` uses real q2tool for true pass/fail.
+- `-Fixture` resolves a name from `tools/4TAKbrush/fixtures/` or a file path;
+  see [Fixture injection](#fixture-injection).
+- `-Checks` runs `check_storeys.js` when storeys are present (writing
+  `route.txt`) and `check_balance.js` (`--check` for unmodified Deanship)
+  against the map, recording both in `report.json`.
+- `-OutDir` defaults to `%TEMP%\opencode\4TAK-check\<tag>`. Optional: `-Tag`,
+  `-Runner` (template), `-NoMaps`, `-KeepRunner`, `-Lua`,
+  `-TimeoutSeconds`.
+
+Artifacts: `LOGS.txt`, `leakcheck.status.txt`, `stdout.log`, `stderr.log`,
+`maps\4TAK_01.map`/`.bsp` (unless `-NoMaps`), `route.txt` (when written),
+checker logs, and `report.json`. The report records schema/version, seed,
+tag, quick/compile mode, fixture, phase, raw `errors`, `effectiveErrors`,
+warnings, failure class, rerolls, layout metrics, final `4TAK CHECK`
+lines/summary, nav summary, counts and lines for storeys/annexes/bridges/
+crossings/upstairs keys, check results and artifact paths.
+
+### Seed sweeps (`seed_sweep.ps1`)
+
+`tools/seed_sweep.ps1` runs many seeds directly in the template scratch
+runner, classifies failures, and optionally writes a CSV/determinism check:
 
 ```powershell
 .\tools\seed_sweep.ps1 -Seeds Deanship -Compile
@@ -52,8 +100,8 @@ Without `-Compile`, q2tool is pointed at a nonexistent path: generation and
 internal checks run, but BSP compilation/leaks are not detected and those
 compile errors are ignored in classification. Use `-Compile` for true
 pass/fail. `-VisualReview` runs `review.js` against map 4 when a run completes.
-
-Outputs in the scratch runner:
+Outputs are in the template scratch runner (`%TEMP%\opencode\4TAKchecks-single`
+by default):
 
 - `LOGS.txt`: full generation log. Only the final attempt after the last
   `RETRYING MAP` marker is relevant to the exported map.
@@ -64,27 +112,28 @@ Outputs in the scratch runner:
 
 Never patch an exported `.map` to fix a failure; fix the generator and rerun.
 
-### Fixture injection (current workflow)
+### Fixture injection
 
-Fixtures are Lua fragments appended to the scratch runner's
-`scripts/mezzanine.lua` before running `seed_sweep.ps1` with `-Seeds Deanship`.
-They do not belong in the working tree's scripts or game data.
+Fixtures live in `tools/4TAKbrush/fixtures/` and are injected with `-Fixture`:
 
 ```powershell
-$r = "$env:TEMP\opencode\4TAKchecks-single"
-Add-Content "$r\scripts\mezzanine.lua" -Value ("`n" + (Get-Content tools/4TAKbrush\bridge_fixture.lua -Raw)) -Encoding ascii
-.\tools\seed_sweep.ps1 -Runner $r -Seeds Deanship -Compile
+.\tools\4TAK-check.ps1 -Seed Deanship -Fixture bridge_fixture -Compile -Tag bridge
 ```
 
-Use a fresh runner copy for each fixture so appended fragments do not stack.
-The same pattern applies to `tools/4TAKbrush/stair_bridge_fixture.lua`.
+The name resolves in `tools/4TAKbrush/fixtures/` (a file path is also
+accepted). The Lua fragment is appended only to the isolated scratch
+runner's `scripts/mezzanine.lua`, restored in `finally`, and the runner copy
+is removed afterwards unless `-KeepRunner`. Every run gets a fresh copy, so
+fixtures cannot stack. Do not patch the working tree's scripts or game data.
+For manual `seed_sweep.ps1` fixture work, use a fresh runner copy, append the
+fixture to its `scripts/mezzanine.lua`, and delete the copy afterwards.
 
 ### Fixture catalog
 
 | Fixture / test input | Purpose | Expected markers / assertions |
 | --- | --- | --- |
-| `bridge_fixture.lua` | Adds a second, west-facing two-floor tower in ROOM_8's high bay and requires the normal planner to produce an aligned tower bridge. | `4TAK bridge:` line; use `check_storeys.js --bridge --key --crossing`. |
-| `stair_bridge_fixture.lua` | Adds a west ROOM_8 tower and supplies a stair-bridge plan from its first upper floor (160) to the east tower's second upper floor (352). | `4TAK bridge: ... stair=1`; use `check_storeys.js --bridge --key`. |
+| `fixtures/bridge_fixture.lua` | Adds a second, west-facing two-floor tower in ROOM_8's high bay and requires the normal planner to produce an aligned tower bridge. | `4TAK bridge:` line; use `check_storeys.js --bridge --key --crossing`. |
+| `fixtures/stair_bridge_fixture.lua` | Adds a west ROOM_8 tower and supplies a stair-bridge plan from its first upper floor (160) to the east tower's second upper floor (352). | `4TAK bridge: ... stair=1`; use `check_storeys.js --bridge --key`. |
 | Base `Deanship` normal settings | Base/vertical smoke and regression run. | 0 errors; normally a tower/gallery (e.g. ROOM_40 annex `STOREY_ROOM_15`), an upstairs key, and a crossing; validate with the flags matching the final log. |
 | Industrial `Deanship` | Verify themed generation and navigation after vertical changes. | 0 errors; optional `check_balance.js`/storey checks as applicable. |
 | City theme sweep | Forced City theme in scratch runner (not stock config); checks structural sealing, terrain navigation, upper nodes and keys. | See results doc; `check_storeys.js`, `check_balance.js` and `mixed.js` as relevant. |
@@ -92,14 +141,17 @@ The same pattern applies to `tools/4TAKbrush/stair_bridge_fixture.lua`.
 
 ## 3. Export and log checkers
 
-Run from the repository root against the final exported map and matching
-`LOGS.txt` (use the log from the same run that produced the map):
+Run from the repository root against the `4TAK-check.ps1` artifacts (the map
+and log from the same run). With `-Checks` already run, `route.txt` exists;
+otherwise `check_storeys.js --route` writes it:
 
 ```powershell
-$map = "$r\leakcheck_build\maps\4TAK_01"
-node tools/4TAKbrush\check_storeys.js "$map.map" "$r\LOGS.txt" --key "--route=$r\route.txt"
+# after: .\tools\4TAK-check.ps1 -Seed Deanship -Compile -OutDir out\deanship
+$o = "out\deanship"
+$map = "$o\maps\4TAK_01"
+node tools/4TAKbrush\check_storeys.js "$map.map" "$o\LOGS.txt" --key "--route=$o\route.txt"
 node tools/4TAKbrush\check_balance.js "$map.map" --check
-node tools/4TAKbrush\check_portals.js "$map.map" "$r\LOGS.txt"
+node tools/4TAKbrush\check_portals.js "$map.map" "$o\LOGS.txt"
 ```
 
 `check_storeys.js` samples exported world solids, not just logged plans:
@@ -159,8 +211,8 @@ Generation logs use stable prefixes. Grep the portion after the last
 them against the compiled BSP from the same export:
 
 ```powershell
-node tools/4TAKbrush\check_storeys.js "$map.map" "$r\LOGS.txt" --key "--route=$r\route.txt"
-.\tools\traversal\test.ps1 -Bsp "$map.bsp" -Route "$r\route.txt"
+node tools/4TAKbrush\check_storeys.js "$map.map" "$o\LOGS.txt" --key "--route=$o\route.txt"
+.\tools\traversal\test.ps1 -Bsp "$map.bsp" -Route "$o\route.txt"
 ```
 
 `test.ps1` copies the BSP to a temporary dedicated-server directory, builds a
@@ -174,12 +226,13 @@ clients. Those remain separate engine/integration checks.
 
 ## 5. Suggested validation order for a vertical change
 
-1. Run the three standalone Lua unit tests.
-2. Generate a quick Base seed without compile; inspect `4TAK CHECK:` and
-   `NAV WARNING:`/`ERROR MESSAGE`.
-3. Generate with `-Compile`; run `check_storeys.js` with flags matching the
-   final log (add `--key`, `--crossing`, `--bridge` when present) and
-   `check_balance.js --check` where pickup/encounter code changed.
-4. Run Pmove replay on the generated route.
+1. Run `.\tools\4TAK-check.ps1 -Smoke` (Lua unit tests + quick Deanship, with `report.json`).
+2. Generate a quick Base seed without compile:
+   `.\tools\4TAK-check.ps1 -Seed Deanship -Quick`, then inspect `report.json`
+   for `4TAK CHECK:`, `NAV WARNING:` and failure class.
+3. Generate with `-Compile -Checks`; run `check_storeys.js` manually with
+   flags matching the final log (add `--key`, `--crossing`, `--bridge` when
+   present) and `check_balance.js --check` where pickup/encounter code changed.
+4. Run Pmove replay on the generated route (`$o\route.txt`).
 5. For placement/gameplay or theme changes, repeat on at least one themed seed
    and compare against the results/balance docs.

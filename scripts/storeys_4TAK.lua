@@ -1,5 +1,19 @@
+-- 4TAK storey towers, galleries, stairs, bridges and elevated crossings.
 -- A storey grid is local to a building: ground floors need not share
 -- a global Z datum. Each cell owns a floor and a distinct clear volume.
+--
+-- Public namespace: TAK4_STOREYS (plus SEED_CLASS.storey_at below).
+-- File-local helpers (annex_cell_ok, switchback) stay local to this file.
+--
+-- Section order:
+--   1. State and key relocation: place_key, height
+--   2. Storey cell lookup: SEED_CLASS.storey_at
+--   3. Planning: floor_count, annex_rect, expanded_bounds, plan_upper_growth, find
+--   4. Construction: build, plan_bridges, build_bridges, construct
+--   5. Clearance and link helpers: clear, link
+--   6. Raised crossings: cross
+--
+-- See docs/4TAK-data-contracts.md for record schemas and lifecycle.
 TAK4_STOREYS = { pitch=192, slab=MEZZANINE.slab }
 
 local V = TAK4_STOREYS
@@ -323,8 +337,16 @@ function V.build(LEVEL, SEEDS, plate, plan, material)
   local tower = plan.tower
   local function new_room()
     local id = #graph.rooms+1
+    -- Baseline story-room contract metadata: safe empty room-facing fields
+    -- so shared consumers never special-case missing tables. Gameplay,
+    -- movement, geometry and budgets are unchanged until parity lands;
+    -- TAK4_ROOMS.refresh_room() fills exposure/cell_count/svolume later.
     local room = {id=id, name="STOREY_ROOM_"..id, level=level, cells={},
-                  floor_h=upper, ceil_h=roof, host=A.room, tower=tower}
+                  floor_h=upper, ceil_h=roof, host=A.room, tower=tower,
+                  is_story_room=true, svolume=0,
+                  areas={}, conns={}, goals={}, stairs={},
+                  mon_spots={}, item_spots={}, big_spots={},
+                  entry_spots={}, important_spots={}}
     graph.rooms[id] = room
     if tower then table.insert(tower.rooms,room) end
     return room

@@ -4,7 +4,9 @@ Historical verification snapshots for vertical layout, galleries, bridges,
 crossings, navigation and gameplay placement. Counts depend on seed, options,
 map size, tower count and final-attempt rerolls; rerun the commands in
 [vertical testing](4TAK-vertical-testing.md) rather than assuming a snapshot
-still matches a changed generator.
+still matches a changed generator. Current single runs use
+`tools/4TAK-check.ps1` (isolated runner, artifacts and `report.json` under
+`-OutDir`; `-Smoke` runs the Lua unit tests plus a quick Deanship).
 
 ## Current fixture baselines
 
@@ -35,19 +37,20 @@ exercises same-hall traversal without relying on a rare alignment of separate
 rooms. `tools/4TAKbrush/test_bridges.lua` covers separate rooms on both axes
 and rejects locked, offset, obstructed, low and uneven spans.
 
-In a fresh scratch runner with current scripts and game data, use single map,
-Base, auto size, four storeys, normal gameplay and seed `Deanship`. From the
-repository root, with `$r` pointing to that copy:
+With current scripts and game data, use single map, Base, auto size, four
+storeys, normal gameplay and seed `Deanship`. From the repository root, let
+`4TAK-check.ps1` inject the fixture into an isolated runner and write the
+artifacts (`report.json`, logs and map):
 
 ```powershell
-Add-Content "$r/scripts/mezzanine.lua" -Value ("`n" + (Get-Content tools/4TAKbrush/bridge_fixture.lua -Raw)) -Encoding ascii
-./tools/seed_sweep.ps1 -Runner $r -Seeds Deanship -Compile
-$map = "$r/leakcheck_build/maps/4TAK_01"
-node tools/4TAKbrush/check_storeys.js "$map.map" "$r/LOGS.txt" --bridge --key --crossing "--route=$r/route.txt"
-./tools/traversal/test.ps1 -Bsp "$map.bsp" -Route "$r/route.txt"
+.\tools\4TAK-check.ps1 -Seed Deanship -Fixture bridge_fixture -Compile -OutDir "$env:TEMP\opencode\4TAK-check\bridge"
+$o = "$env:TEMP\opencode\4TAK-check\bridge"
+$map = "$o\maps\4TAK_01"
+node tools/4TAKbrush/check_storeys.js "$map.map" "$o\LOGS.txt" --bridge --key --crossing "--route=$o\route.txt"
+.\tools\traversal\test.ps1 -Bsp "$map.bsp" -Route "$o\route.txt"
 ```
 
-The single-tower control uses a fresh copy with
+The single-tower control uses a fresh isolated runner/template copy with
 `local selected = {tower_candidates[1]}` in `Mezzanine_build_all`, omits the
 fixture and replaces `--bridge` with `--floors=4`. For the unmodified
 selection, omit both floor and bridge flags. `--bridge` checks distinct
@@ -79,10 +82,12 @@ Hosts whose footprint is irregular or too narrow stay on their core plate.
 and full-storey rises plus rejections, and verifies that an expanded gallery
 edge enables a bridge that cannot fit the core plates alone on both axes.
 
-The scratch fixture `tools/4TAKbrush/stair_bridge_fixture.lua` attaches a west
-ROOM_8 tower and supplies the stair bridge record from the west tower's first
-upper floor (160) to the east tower's second upper floor (352), driving the
-normal construction and NAV paths. The Deanship fixture compiled cleanly; the
+The fixture `tools/4TAKbrush/fixtures/stair_bridge_fixture.lua` (inject with
+`.\tools\4TAK-check.ps1 -Seed Deanship -Fixture stair_bridge_fixture -Compile -Tag stair-bridge`)
+attaches a west ROOM_8 tower and supplies the stair bridge record from the
+west tower's first upper floor (160) to the east tower's second upper floor
+(352), driving the normal construction and NAV paths. The Deanship fixture
+compiled cleanly; the
 bridge validated with 15 NAV links, `check_storeys.js` passed 835
 floor/headroom probes, and the traversal replay passed 82 waypoints including
 both crossing directions.
